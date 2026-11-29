@@ -3,7 +3,6 @@ import type {
   CollectionAfterDeleteHook,
   GlobalAfterChangeHook,
 } from 'payload'
-import type { PayloadCacheInvalidationOptions } from '../revalidation-custom.js'
 
 export type RevalidationChange = {
   /** Internal marker for the triggering resource, not a serialized field. */
@@ -17,10 +16,8 @@ export type RevalidationChange = {
   before?: Record<string, unknown> | null
   after?: Record<string, unknown> | null
   affected?: Array<{ type: string; data: Record<string, unknown> }>
-  /** Route segment for cache tag templates (`[slug]`), from identifier path when configured. */
+  /** Public route slug used to compare orderable neighbors. */
   routeSlug?: string
-  /** Every configured identifier value in this locale, keyed by field path (absent when none configured). */
-  identifiers?: Record<string, string>
   /**
    * The same document in this locale before the save: its order key and whether it was published.
    * Present for updates where the previous version is known; enables an exact neighbour diff.
@@ -39,5 +36,3 @@ export type RevalidateArgs =
   | Parameters<CollectionAfterChangeHook>[0]
   | Parameters<CollectionAfterDeleteHook>[0]
   | Parameters<GlobalAfterChangeHook>[0]
-
-export type ResourceRevalidationOptions = true | PayloadCacheInvalidationOptions

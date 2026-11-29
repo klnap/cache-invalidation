@@ -47,7 +47,8 @@ const config = {
     {
       name: 'producers-only-core',
       severity: 'error',
-      comment: 'producers may import core and their own implementation; Payload plugin may compose inline HTTP config',
+      comment:
+        'producers may import core and their own implementation; Payload plugin may compose inline HTTP config',
       from: { path: '^src/producers/' },
       to: {
         path: '^src/',

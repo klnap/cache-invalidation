@@ -2,61 +2,6 @@ import type { CollectionConfig, PayloadRequest } from 'payload'
 import { listLocales } from './locale.js'
 import { hasLocalizedDraftStatus, isLocalePublished } from './locale-published.js'
 
-export type FieldLike = {
-  name?: string
-  type?: string
-  localized?: boolean
-  fields?: FieldLike[]
-  tabs?: Array<{ fields?: FieldLike[] }>
-}
-
-const containerTypes = new Set(['group', 'row', 'collapsible', 'array'])
-
-function flattenFields(fields: FieldLike[]): FieldLike[] {
-  const out: FieldLike[] = []
-  for (const field of fields) {
-    if (field.type === 'tabs' && field.tabs) {
-      for (const tab of field.tabs) {
-        if (tab.fields) out.push(...flattenFields(tab.fields))
-      }
-      continue
-    }
-    if (field.type === 'row' && field.fields) {
-      out.push(...flattenFields(field.fields))
-      continue
-    }
-    out.push(field)
-    if (field.type && containerTypes.has(field.type) && field.fields) {
-      out.push(...flattenFields(field.fields))
-    }
-  }
-  return out
-}
-
-function resolveFieldAtPath(fields: FieldLike[], path: string): FieldLike | undefined {
-  const segments = path.split('.').filter(Boolean)
-  if (segments.length === 0) return undefined
-
-  let currentFields = flattenFields(fields)
-  let resolved: FieldLike | undefined
-
-  for (let i = 0; i < segments.length; i++) {
-    const segment = segments[i]
-    resolved = currentFields.find((f) => f.name === segment)
-    if (!resolved) return undefined
-    if (i < segments.length - 1) {
-      if (!resolved.fields?.length) return undefined
-      currentFields = flattenFields(resolved.fields)
-    }
-  }
-
-  return resolved
-}
-
-export function isIdentifierPathLocalized(collection: CollectionConfig, path: string): boolean {
-  return Boolean(resolveFieldAtPath(collection.fields as FieldLike[], path)?.localized)
-}
-
 function readValueAtPath(doc: Record<string, unknown>, path: string): unknown {
   const segments = path.split('.').filter(Boolean)
   let current: unknown = doc

@@ -1,5 +1,3 @@
-import type { CollectionConfig, GlobalConfig } from 'payload'
-
 export type RevalidationSnapshot = Record<string, unknown>
 export type RevalidationProjectionContext = {
   data: RevalidationSnapshot
@@ -66,12 +64,6 @@ export const normalizeGlobalRevalidation = (
   return { ...normalized, hooks: normalized.hooks.filter((hook) => hook === 'afterChange') }
 }
 
-/** Internal path type retained only for media dependency identity helpers. */
-export type RevalidationIdentifierField = string
-export type RevalidationIdentifier = string | readonly string[]
-
-export type PluginSchemaExcludeFieldsEntry = { excludeFields?: string[] }
-export type PluginSchemaExcludeConfig = true | false | PayloadCacheInvalidationOptions
 export type NormalizedResourceMap = Record<string, true | PayloadCacheInvalidationOptions>
 
 export const normalizeResourceMap = (
@@ -104,6 +96,3 @@ export const normalizeResourceMap = (
   }
   return result
 }
-
-export type CollectionConfigForRevalidation = Pick<CollectionConfig, 'slug' | 'custom'>
-export type GlobalConfigForRevalidation = Pick<GlobalConfig, 'slug' | 'custom'>

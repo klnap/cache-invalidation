@@ -27,7 +27,6 @@ export type {
   CacheInvalidationRuleContext,
   CacheInvalidationRuleResult,
   CacheProfile,
-  CacheRuleDescriptor,
   DefineCacheInput,
 } from './consumer-types.js'
 

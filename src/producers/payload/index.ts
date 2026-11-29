@@ -1,5 +1,4 @@
 export {
-  CacheInvalidationExcludeFieldsError,
   normalizeExcludeFields,
   readCacheInvalidationExcludeFields,
   resolveExcludeFields,

@@ -109,10 +109,7 @@ export const resolveCollectionDependents = async ({
               : status
           if (ref.hasDrafts && operation !== 'delete' && localeStatus !== 'published') continue
 
-          const collection = payload.collections?.[ref.slug]?.config
-          const identity = collection
-            ? readCollectionIdentity({ collection, locale, doc: localeDoc })
-            : {}
+          const identity = readCollectionIdentity(localeDoc)
           changes.push({
             type: 'collection',
             slug: ref.slug,
@@ -120,7 +117,6 @@ export const resolveCollectionDependents = async ({
             locale,
             doc: localeDoc,
             ...(identity.routeSlug !== undefined ? { routeSlug: identity.routeSlug } : {}),
-            ...(identity.identifiers ? { identifiers: identity.identifiers } : {}),
           })
         }
 
