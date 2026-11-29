@@ -242,6 +242,16 @@ const cache = defineCache({
 
 Without a local schema, custom event data remains `unknown`. Resource Change V1 is an optional built-in trusted contract identified by its `dataschema` URI. The consumer never fetches remote schemas.
 
+When several schemas are configured, use `on(type, resolver)` where a programmable rule needs the exact output for one event type:
+
+```ts
+rules: ({ tags, on }) => ({
+  'catalog.product.indexed': on('catalog.product.indexed', ({ data }) => ({
+    tags: [tags.product({ id: data.productId })],
+  })),
+})
+```
+
 Use programmable rules for arrays, previous/current relationships, materialized paths, and application-specific projections. Declarative expansion does not infer Cartesian products from arbitrary data.
 
 For Resource Change V1, the consumer resolves `before` and `after` independently. A changed slug invalidates both old and new route values. Matching `affected` records use their own type and data, but activate declarative rules only.
