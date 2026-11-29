@@ -100,3 +100,4 @@ jobs:
           else
             gh release create "$TAG" --verify-tag --generate-notes --title "@klnap/cache-invalidation $RELEASE_VERSION"
           fi
+          gh api "repos/$GITHUB_REPOSITORY/releases/tags/$TAG" | node --input-type=module -e "let body=''; process.stdin.on('data', (chunk) => body += chunk).on('end', () => { const release=JSON.parse(body); if (release.tag_name !== process.env.TAG || release.draft || release.prerelease || release.immutable !== true) throw new Error('GitHub Release must be published and immutable.') })"
