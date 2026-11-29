@@ -154,7 +154,7 @@ Concrete path templates interpolate typed parameters. Native `[routePattern, 'pa
 
 Payload hooks ordinarily run before the database transaction commits. HTTP delivery is best effort: retries may duplicate events, and process failure can lose them. This package does not provide durable delivery, exactly-once processing, or atomic invalidation. See [reliability](./docs/reliability.md) and [security](./docs/security.md).
 
-The `@klnap/cache-invalidation` name currently returns 404 from the public npm registry. The registry lookup did not prove whether the name is claimable. Before release, confirm availability, rename the GitHub repository to `klnap/cache-invalidation`, and configure npm Trusted Publishing for the new package name and release workflow. See the [migration and release guide](./docs/migration/0.5.x-to-1.0.0.md).
+The renamed package starts a separate version history at `0.0.0`. Its initial package is submitted through npm Staged Publishing; the first normal Changesets feature release is `0.1.0`. Staged artifacts remain unavailable until a maintainer reviews and approves them with npm two-factor authentication. See the [migration and release guide](./docs/migration/0.5.x-to-0.0.0.md).
 
 ## Documentation
 
@@ -170,7 +170,7 @@ The `@klnap/cache-invalidation` name currently returns 404 from the public npm r
 - [Reliability](./docs/reliability.md)
 - [Security](./docs/security.md)
 - [Troubleshooting](./docs/troubleshooting.md)
-- [Migration from 0.5.x and release prerequisites](./docs/migration/0.5.x-to-1.0.0.md)
+- [Migration from 0.5.x and release lifecycle](./docs/migration/0.5.x-to-0.0.0.md)
 
 ## License
 
