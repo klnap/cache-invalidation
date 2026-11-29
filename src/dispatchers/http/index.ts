@@ -3,9 +3,9 @@ import { aggregateDispatchOutcomes, createDispatchError } from '../../core/dispa
 import {
   assertLimit,
   DEFAULT_MAX_BODY_BYTES,
-  DEFAULT_MAX_EVENT_ITEMS,
+  DEFAULT_MAX_EVENTS,
   MAX_BODY_BYTES_CEILING,
-  MAX_EVENT_ITEMS_CEILING,
+  MAX_EVENTS_CEILING,
 } from '../../core/event-limits.js'
 import {
   CLOUDEVENTS_BATCH_JSON,
@@ -66,20 +66,6 @@ type PostOptions = {
   timestamp: Date
   timeoutMs: number
   deadline: AbortSignal
-  allowInsecure: boolean
-}
-
-const isAllowedUrl = (url: string, allowInsecure: boolean): boolean => {
-  try {
-    const parsed = new URL(url)
-    return (
-      parsed.protocol === 'https:' ||
-      (parsed.protocol === 'http:' &&
-        (allowInsecure || ['localhost', '127.0.0.1', '[::1]'].includes(parsed.hostname)))
-    )
-  } catch {
-    return false
-  }
 }
 
 const pause = (ms: number, deadline: AbortSignal): Promise<void> =>
@@ -102,14 +88,6 @@ const attemptPost = async (target: Target, options: PostOptions): Promise<Attemp
       error: createDispatchError('HTTP_DISPATCH_ERROR', 'dispatch deadline exceeded'),
     }
   }
-  if (!isAllowedUrl(target.url, options.allowInsecure)) {
-    return {
-      status: 'failed',
-      retryable: false,
-      error: createDispatchError('HTTP_DISPATCH_ERROR', 'target URL must use https'),
-    }
-  }
-
   const attemptController = new AbortController()
   const abortFromDeadline = () => attemptController.abort()
   options.deadline.addEventListener('abort', abortFromDeadline, { once: true })
@@ -208,7 +186,6 @@ const postChunk = async (
       timestamp: new Date(timestampMs),
       timeoutMs: options.timeoutMs,
       deadline: options.deadline,
-      allowInsecure: options.allowInsecure,
     })
     if (!last.retryable || last.status === 'accepted') break
   }
@@ -279,21 +256,46 @@ const runBounded = async <T, R>(
 
 export const http = (config: HttpDispatcherConfig): HttpDispatcher => {
   if (!Object.keys(config.targets).length) throw new Error('http dispatcher requires targets')
-  for (const [name, target] of Object.entries(config.targets)) {
-    validateTarget(name, target, config.allowInsecure)
+  const allTargets = toTargetList(config.targets).map((target) => {
+    validateTarget(target.name, target, config.allowInsecure)
     try {
       new Webhook(target.secret)
     } catch (cause) {
       throw new TypeError(
-        `HTTP target "${name}" has a malformed signing secret; expected "whsec_" followed by base64`,
+        `HTTP target "${target.name}" has a malformed signing secret; expected "whsec_" followed by base64`,
         { cause },
       )
     }
-  }
+    const filter = target.filter
+      ? Object.freeze({
+          ...(target.filter.source === undefined
+            ? {}
+            : {
+                source: Array.isArray(target.filter.source)
+                  ? Object.freeze([...target.filter.source])
+                  : target.filter.source,
+              }),
+          ...(target.filter.type === undefined
+            ? {}
+            : {
+                type: Array.isArray(target.filter.type)
+                  ? Object.freeze([...target.filter.type])
+                  : target.filter.type,
+              }),
+        })
+      : undefined
+    return Object.freeze({
+      name: target.name,
+      url: target.url,
+      secret: target.secret,
+      ...(filter ? { filter } : {}),
+    })
+  })
+  const targetNames = new Set(allTargets.map(({ name }) => name))
   const maxEventItems = assertLimit(
     'maxEventItems',
-    config.maxEventItems ?? DEFAULT_MAX_EVENT_ITEMS,
-    MAX_EVENT_ITEMS_CEILING,
+    config.maxEventItems ?? DEFAULT_MAX_EVENTS,
+    MAX_EVENTS_CEILING,
   )
   const maxBodyBytes = assertLimit(
     'maxBodyBytes',
@@ -319,13 +321,10 @@ export const http = (config: HttpDispatcherConfig): HttpDispatcher => {
     0,
     MAX_RETRY_DELAY_MS,
   )
-  const allowInsecure = config.allowInsecure ?? false
-
   return {
     async dispatch(input: HttpDispatchInput): Promise<DispatchOutcome> {
-      const allTargets = toTargetList(config.targets)
-      const selectedNames = input.targets ?? allTargets.map(({ name }) => name)
-      const unknown = selectedNames.filter((name) => !Object.hasOwn(config.targets, name))
+      const selectedNames = input.targets ? [...input.targets] : allTargets.map(({ name }) => name)
+      const unknown = selectedNames.filter((name) => !targetNames.has(name))
       if (unknown.length) {
         return {
           status: 'rejected',
@@ -370,7 +369,6 @@ export const http = (config: HttpDispatcherConfig): HttpDispatcher => {
             : postChunk(target, events, {
                 timeoutMs,
                 deadline: deadline.signal,
-                allowInsecure,
                 retries,
                 retryDelayMs,
               }),

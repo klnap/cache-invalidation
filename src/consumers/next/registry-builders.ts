@@ -66,7 +66,17 @@ const builderFromTemplate = (
         const value = compiled.render(params)
         return value === null ? null : fitTagLength(value)
       }
-    : compiled.render
+    : validatePath
+      ? (params: TagParamsBag) => {
+          const pathParams = Object.create(null) as TagParamsBag
+          for (const key of compiled.keys) {
+            const value = Object.hasOwn(params, key) ? params[key] : undefined
+            if (value !== undefined)
+              pathParams[key] = value.replaceAll('[', '%5B').replaceAll(']', '%5D')
+          }
+          return compiled.render(pathParams)
+        }
+      : compiled.render
   const meta = { ...compiled, render }
   const fn = (params: TagParamsBag = {}): string => {
     if (validatePath) {

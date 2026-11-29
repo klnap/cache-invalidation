@@ -1,10 +1,7 @@
 import { beforeEach, describe, expect, it, mock } from 'bun:test'
 import { Webhook } from 'standardwebhooks'
 import * as v from 'valibot'
-import {
-  resourceChangeV1DataSchema,
-  resourceChangeV1DataSchemaUri,
-} from '../../../../src/core/resource-changed-schema.js'
+import { resourceChangeV1DataSchema } from '../../../../src/core/resource-changed-schema.js'
 
 const executionOrder: string[] = []
 const revalidateTag = mock((tag: string) => {
@@ -164,7 +161,6 @@ describe('composable commerce projection', () => {
           after: { id: 'prod_1', locale: 'en', slug: 'winter-coat' },
         },
         'payload-product-update',
-        resourceChangeV1DataSchemaUri,
       ),
     )
 
@@ -222,7 +218,6 @@ describe('composable commerce projection', () => {
           after: { id: 'prod_1', locale: 'en', slug: 'new-coat' },
         },
         'payload-index-failure',
-        resourceChangeV1DataSchemaUri,
       ),
     )
 

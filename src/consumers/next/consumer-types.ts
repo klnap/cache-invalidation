@@ -14,8 +14,8 @@ export type SchemaMap = Record<string, StandardSchemaV1>
 export type SchemaOutput<TSchema> =
   TSchema extends StandardSchemaV1<unknown, infer TOutput> ? TOutput : never
 export type CacheProfile = NonNullable<Parameters<typeof import('next/cache.js').revalidateTag>[1]>
-export const RULE_EVENT_TYPE: unique symbol = Symbol.for('@klnap/cache-invalidation/ruleEventType')
-export const RULE_DESCRIPTOR: unique symbol = Symbol.for('@klnap/cache-invalidation/ruleDescriptor')
+export const RULE_EVENT_TYPE: unique symbol = Symbol('cache-invalidation/ruleEventType')
+export const RULE_DESCRIPTOR: unique symbol = Symbol('cache-invalidation/ruleDescriptor')
 
 type NonEmpty<T> = readonly [T, ...T[]]
 type RecursiveLeaves<T> = T extends (...args: never[]) => string
@@ -175,6 +175,4 @@ export type CacheDefinition<
   }
 }
 
-export const CACHE_DEFINITION: unique symbol = Symbol.for(
-  '@klnap/cache-invalidation/cacheDefinition',
-)
+export const CACHE_DEFINITION: unique symbol = Symbol('cache-invalidation/cacheDefinition')

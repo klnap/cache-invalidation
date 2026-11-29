@@ -1,8 +1,6 @@
 import type { TagParamsBag } from './host-types.js'
 
-export const TAG_TEMPLATE_KEYS: unique symbol = Symbol.for(
-  '@klnap/cache-invalidation/tagTemplateKeys',
-)
+export const TAG_TEMPLATE_KEYS: unique symbol = Symbol('cache-invalidation/tagTemplateKeys')
 export const MAX_TAG_LENGTH = 256
 
 const hashTag = (value: string): string => {

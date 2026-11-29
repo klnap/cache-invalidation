@@ -1,6 +1,6 @@
-export const TAG_SYMBOL: unique symbol = Symbol.for('@klnap/cache-invalidation/tag')
-export const PATH_SYMBOL: unique symbol = Symbol.for('@klnap/cache-invalidation/path')
-export const PATH_SCOPE_SYMBOL: unique symbol = Symbol.for('@klnap/cache-invalidation/pathScope')
+export const TAG_SYMBOL: unique symbol = Symbol('cache-invalidation/tag')
+export const PATH_SYMBOL: unique symbol = Symbol('cache-invalidation/path')
+export const PATH_SCOPE_SYMBOL: unique symbol = Symbol('cache-invalidation/pathScope')
 
 export type TagParamsBag = Record<string, string | undefined>
 export type TagTemplate = string

@@ -1,5 +1,9 @@
 import { describe, expect, it } from 'bun:test'
-import { type CloudEvent, parseCloudEvents } from '../../../src/core/cloudevents.ts'
+import {
+  type CloudEvent,
+  parseCloudEvents,
+  serializeCloudEvent,
+} from '../../../src/core/cloudevents.ts'
 
 const event: CloudEvent = {
   specversion: '1.0',
@@ -14,6 +18,84 @@ const event: CloudEvent = {
 describe('parseCloudEvents', () => {
   it('accepts one structured JSON CloudEvent', () => {
     expect(parseCloudEvents(event, 'application/cloudevents+json')).toEqual([event])
+  })
+
+  it('preserves optional absolute dataschema metadata and rejects relative values', () => {
+    const withSchema = { ...event, dataschema: 'https://example.com/schemas/event/v1' }
+    expect(parseCloudEvents(withSchema, 'application/cloudevents+json')).toEqual([withSchema])
+    expect(() =>
+      parseCloudEvents(
+        { ...event, dataschema: '/schemas/event/v1' },
+        'application/cloudevents+json',
+      ),
+    ).toThrow('dataschema must be an absolute URI')
+    expect(() =>
+      parseCloudEvents(
+        { ...event, dataschema: 'https://example.com/schema with space' },
+        'application/cloudevents+json',
+      ),
+    ).toThrow('dataschema must be an absolute URI')
+    expect(() =>
+      parseCloudEvents(
+        { ...event, dataschema: 'https://example.com/schemas/%GG' },
+        'application/cloudevents+json',
+      ),
+    ).toThrow('dataschema must be an absolute URI')
+  })
+
+  it('rejects malformed URI-reference percent escapes in event sources', () => {
+    expect(() =>
+      parseCloudEvents(
+        { ...event, source: 'https://example.com/resources/%' },
+        'application/cloudevents+json',
+      ),
+    ).toThrow('source must be a URI-reference')
+    expect(() =>
+      parseCloudEvents({ ...event, source: '1:a' }, 'application/cloudevents+json'),
+    ).toThrow('source must be a URI-reference')
+    expect(() =>
+      parseCloudEvents(
+        { ...event, source: 'https://example.com/ścieżka' },
+        'application/cloudevents+json',
+      ),
+    ).toThrow('source must be a URI-reference')
+  })
+
+  it('accepts RFC 3986 percent-encoded paths and IP-literal authorities', () => {
+    expect(
+      parseCloudEvents(
+        { ...event, source: 'https://example.com/caf%C3%A9' },
+        'application/cloudevents+json',
+      ),
+    ).toHaveLength(1)
+    expect(
+      parseCloudEvents(
+        { ...event, source: 'https://[2001:db8::1]/events' },
+        'application/cloudevents+json',
+      ),
+    ).toHaveLength(1)
+    expect(
+      parseCloudEvents(
+        { ...event, source: 'https://[v1.foo]/events' },
+        'application/cloudevents+json',
+      ),
+    ).toHaveLength(1)
+  })
+
+  it('accepts representative RFC 3986 URI-reference forms', () => {
+    for (const source of [
+      'g:h',
+      './g',
+      '../g',
+      '/g',
+      '//authority/path',
+      '?y',
+      '#fragment',
+      'g;x?y#s',
+      'urn:example:animal:ferret:nose',
+    ]) {
+      expect(parseCloudEvents({ ...event, source }, 'application/cloudevents+json')).toHaveLength(1)
+    }
   })
 
   it('accepts a CloudEvents batch and media type parameters', () => {
@@ -49,10 +131,28 @@ describe('parseCloudEvents', () => {
     ).toThrow()
   })
 
-  it('rejects data_base64 in this JSON-only profile', () => {
+  it('decodes JSON-format binary data and rejects conflicting or malformed data_base64', () => {
+    const { data: _data, ...withoutData } = event
+    const decoded = parseCloudEvents(
+      { ...withoutData, data_base64: 'AQID' },
+      'application/cloudevents+json',
+    )[0]
+    expect(decoded?.data).toEqual(Uint8Array.from([1, 2, 3]))
+    expect(decoded).not.toHaveProperty('data_base64')
+    expect(
+      JSON.parse(
+        serializeCloudEvent({
+          ...withoutData,
+          data: Uint8Array.from([1, 2, 3]),
+        } as CloudEvent),
+      ),
+    ).toMatchObject({ data_base64: 'AQID' })
     expect(() =>
       parseCloudEvents({ ...event, data_base64: 'AQID' }, 'application/cloudevents+json'),
     ).toThrow()
+    expect(() =>
+      parseCloudEvents({ ...withoutData, data_base64: null }, 'application/cloudevents+json'),
+    ).toThrow('data_base64 must be valid base64')
   })
 
   it('accepts valid scalar extension attributes', () => {
