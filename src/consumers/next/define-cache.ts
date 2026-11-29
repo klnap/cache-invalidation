@@ -345,8 +345,9 @@ export const defineCache = <
       return Object.freeze(clone) as never
     },
     on: (type, resolve) => {
-      Object.defineProperty(resolve, RULE_EVENT_TYPE, { value: type })
-      return resolve as never
+      const bound: typeof resolve = (context) => resolve(context)
+      Object.defineProperty(bound, RULE_EVENT_TYPE, { value: type })
+      return bound as never
     },
   })
   const rules = normalizeRuleTree(rawRules, tagReferences, pathReferences)

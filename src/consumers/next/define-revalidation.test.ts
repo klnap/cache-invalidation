@@ -713,6 +713,28 @@ describe('defineCache', () => {
     ).not.toThrow()
   })
 
+  it('allows one schema-bound resolver to be reused for several event types', () => {
+    const firstType = 'com.example.product.indexed.v1'
+    const secondType = 'com.example.product.refreshed.v1'
+    const schema = v.object({ productId: v.string() })
+
+    expect(() =>
+      defineCache({
+        schemas: { [firstType]: schema, [secondType]: schema },
+        tags: { product: 'product:[id]' },
+        rules: ({ tags, on }) => {
+          const resolve = ({ data }: { data: { productId: string } }) => ({
+            tags: [tags.product({ id: data.productId })],
+          })
+          return {
+            [firstType]: on(firstType, resolve),
+            [secondType]: on(secondType, resolve),
+          }
+        },
+      }),
+    ).not.toThrow()
+  })
+
   it('deduplicates repeated event identities but executes equal IDs from distinct sources', async () => {
     const execute = mock(() => {})
     const { POST } = testConsumer({
