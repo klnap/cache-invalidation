@@ -12,7 +12,7 @@ CloudEvents `type` identifies the event contract and selects consumer rules. A c
 
 ## Optional Resource Change V1
 
-The root exports `ResourceChangeV1<T>`, `resourceChangeV1DataSchema`, and `resourceChangeV1DataSchemaUri`. This contract is optional for custom producers. Its `dataschema` is `urn:klnap:revalidation:resource-change:v1`.
+The root exports `ResourceChangeV1<T>` and `resourceChangeV1DataSchema`. This contract is optional for custom producers. CloudEvents `dataschema` is also optional: built-in Payload events omit it by default, and applications may include their own absolute schema URI.
 
 ```ts
 type ResourceChangeV1<T> = {
@@ -29,7 +29,7 @@ Snapshots keep domain fields directly in their objects. For localized content, `
 
 `affected` lists dependent resources whose invalidation rules should run. Each item has its own event `type` and `data`, but no before/after snapshots. A resource that changed its own state can also have its own event in the same batch.
 
-The Next.js consumer validates this contract locally when it sees the trusted `dataschema` URI. It does not fetch schemas from incoming event URIs. Affected resources activate matching declarative cache rules; they do not run programmable event rules or custom execution.
+The Next.js consumer recognizes built-in Payload resource-change events from their event type and validates them locally. A custom producer can opt into Resource Change V1 by registering `resourceChangeV1DataSchema` under its exact event type in `defineCache({ schemas })`. A schema URI does not establish trust or select a validator: schemas are configured locally by event type, and remote schemas are never fetched. Affected resources activate matching declarative cache rules; they do not run programmable event rules or custom execution.
 
 ## Custom event contracts
 

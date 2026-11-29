@@ -240,7 +240,7 @@ const cache = defineCache({
 })
 ```
 
-Without a local schema, custom event data remains `unknown`. Resource Change V1 is an optional built-in trusted contract identified by its `dataschema` URI. The consumer never fetches remote schemas.
+Without a local schema, custom event data remains `unknown`. Built-in Payload resource-change events are validated locally based on their event-type contract. For a custom producer, register `resourceChangeV1DataSchema` under the exact event type to opt into before/after and affected-resource expansion. `dataschema` is optional metadata and never selects or downloads a schema; the consumer never fetches remote schemas.
 
 When several schemas are configured, use `on(type, resolver)` where a programmable rule needs the exact output for one event type:
 

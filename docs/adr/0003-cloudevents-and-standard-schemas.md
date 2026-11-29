@@ -11,8 +11,8 @@ Accepted. The 1.0 redesign supersedes the former mandatory Payload resource-chan
 - Require Payload producers to configure an explicit stable absolute-URI source and generate `rev_`-prefixed event IDs.
 - Treat `(source, id)` as the event identity.
 - Use Standard Schema V1 for locally trusted event data contracts, keyed by CloudEvents type in the Next.js cache definition.
-- Provide Resource Change V1 as an optional shared contract identified by `urn:klnap:revalidation:resource-change:v1` in `dataschema`.
-- Resolve the Resource Change V1 contract locally. Never fetch a schema from an incoming event URI.
+- Provide Resource Change V1 as an optional shared contract. Payload events omit `dataschema` by default; custom producers may provide an application-owned absolute URI as optional metadata.
+- Resolve validators only from local event-type configuration. Never fetch a schema from an incoming event URI or treat its identifier as trust.
 - Keep producer event types domain-owned. Payload emits `payload.collection.<slug>` and `payload.global.<slug>`.
 - Use Standard Webhooks for HTTP signing and verification.
 - Keep core free from Payload, Next.js, and HTTP dispatcher dependencies.

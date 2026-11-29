@@ -29,4 +29,4 @@ Use [Conventional Commits](https://www.conventionalcommits.org). Add a `CHANGELO
 
 Maintainers only. Add a changeset for consumer-visible changes. After merge, `.github/workflows/release.yml` opens or updates the version pull request. Merge it to publish the verified tarball, create the Git tag, and create the GitHub Release.
 
-npm Trusted Publishing must bind `klnap/revalidation`, `.github/workflows/release.yml`, and the `npm` environment. The publish job uses GitHub OIDC and requires no npm token. Repository owners must configure and verify this external setting; workflow checks alone do not prove it works.
+npm Trusted Publishing is bound to `klnap/cache-invalidation`, `.github/workflows/release.yml`, and the `npm` environment. The release job uses GitHub OIDC to publish directly with provenance; routine releases do not require manual npm stage approval or an npm token.
