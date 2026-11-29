@@ -5,11 +5,11 @@ The Payload integration emits CloudEvents describing changes to public collectio
 ## Configure the producer
 
 ```ts
-import { revalidation } from '@klnap/revalidation/producers/payload'
+import { cacheInvalidation } from '@klnap/cache-invalidation/producers/payload'
 
 export default buildConfig({
   plugins: [
-    revalidation({
+    cacheInvalidation({
       source: 'https://cms.example.com',
       collections: {
         articles: true,
@@ -18,8 +18,8 @@ export default buildConfig({
       dispatcher: {
         targets: {
           website: {
-            url: process.env.REVALIDATION_URL!,
-            secret: process.env.REVALIDATION_SECRET!,
+            url: process.env.CACHE_INVALIDATION_URL!,
+            secret: process.env.CACHE_INVALIDATION_SECRET!,
           },
         },
       },
@@ -35,7 +35,7 @@ export default buildConfig({
 Collections and globals are opt-in. Central configuration uses `collections` and `globals`:
 
 ```ts
-revalidation({
+cacheInvalidation({
   source: 'https://cms.example.com',
   collections: {
     articles: true,
@@ -46,12 +46,12 @@ revalidation({
 })
 ```
 
-A collection or global can set `custom.revalidation` locally:
+A collection or global can set `custom.cacheInvalidation` locally:
 
 ```ts
 export const Articles: CollectionConfig = {
   slug: 'articles',
-  custom: { revalidation: true },
+  custom: { cacheInvalidation: true },
   fields: [],
 }
 ```
@@ -101,7 +101,7 @@ Comparison uses full public state before projection. A title change can emit an 
 
 ```ts
 custom: {
-  revalidation: {
+  cacheInvalidation: {
     filter: ({ before, after }) => before?.title !== after?.title,
     projection: ({ data }) => ({
       id: data.id,

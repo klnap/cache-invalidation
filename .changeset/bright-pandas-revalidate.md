@@ -1,5 +1,5 @@
 ---
-'@klnap/revalidation': major
+'@klnap/cache-invalidation': major
 ---
 
-Replace the resource-centric consumer API with `defineCache()` and `revalidationHandler()`, and adopt the Resource Change V1 snapshot contract.
+Rename the package to `@klnap/cache-invalidation`, adopt the recursive `defineCache()` API and `cacheInvalidationHandler()`, and expose the `cacheInvalidation()` Payload producer.

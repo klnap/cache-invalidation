@@ -1,5 +1,5 @@
 {
-  "name": "@klnap/revalidation",
+  "name": "@klnap/cache-invalidation",
   "version": "0.5.7",
   "description": "Declarative, type-safe cache invalidation across applications with a framework-independent event protocol and native Payload CMS, HTTP, and Next.js integrations.",
   "keywords": [
@@ -12,13 +12,13 @@
     "nextjs",
     "payloadcms"
   ],
-  "homepage": "https://github.com/klnap/revalidation#readme",
+  "homepage": "https://github.com/klnap/cache-invalidation#readme",
   "bugs": {
-    "url": "https://github.com/klnap/revalidation/issues"
+    "url": "https://github.com/klnap/cache-invalidation/issues"
   },
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/klnap/revalidation.git"
+    "url": "git+https://github.com/klnap/cache-invalidation.git"
   },
   "license": "MIT",
   "author": "klnap",

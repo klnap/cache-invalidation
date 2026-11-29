@@ -7,7 +7,7 @@ The Payload producer discovers supported collection and global fields that refer
 The plugin uses the only upload collection or an upload collection named `media`. If neither rule identifies one collection, pass the collection explicitly:
 
 ```ts
-revalidation({
+cacheInvalidation({
   source: 'https://cms.example.com',
   collections: { articles: true },
   dispatcher: { targets: { website: target } },
@@ -21,7 +21,7 @@ An explicit configuration can set media collection exclusions:
 media: { collection: mediaCollection, excludeFields: ['updatedAt'] }
 ```
 
-Dependent collections and globals must be enabled in central `collections` or `globals`, or through local `custom.revalidation`. Local `false` and `{ enabled: false }` disable discovery for that resource. Their projection controls the affected data sent to the consumer.
+Dependent collections and globals must be enabled in central `collections` or `globals`, or through local `custom.cacheInvalidation`. Local `false` and `{ enabled: false }` disable discovery for that resource. Their projection controls the affected data sent to the consumer.
 
 ## Trigger behavior
 

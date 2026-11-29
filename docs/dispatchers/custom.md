@@ -5,7 +5,7 @@ A dispatcher delivers CloudEvents and returns a `DispatchOutcome`. Implement the
 policy:
 
 ```ts
-import type { CloudEvent, Dispatcher } from '@klnap/revalidation'
+import type { CloudEvent, Dispatcher } from '@klnap/cache-invalidation'
 
 declare function publish(events: readonly CloudEvent[]): Promise<void>
 
@@ -20,10 +20,10 @@ export const dispatcher: Dispatcher = {
 Pass the dispatcher to the Payload producer:
 
 ```ts
-import { revalidation } from '@klnap/revalidation/producers/payload'
+import { cacheInvalidation } from '@klnap/cache-invalidation/producers/payload'
 import { dispatcher } from './dispatcher.js'
 
-export const revalidationPlugin = revalidation({
+export const cacheInvalidationPlugin = cacheInvalidation({
   source: 'https://cms.example.com',
   dispatcher,
 })

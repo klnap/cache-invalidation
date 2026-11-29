@@ -92,14 +92,14 @@ jobs:
           test "$(./node_modules/.bin/npm --version)" = "12.2.3"
 
       - name: Check release identity before packing
-        env:
-          EXPECTED_REPOSITORY: ${{ github.server_url }}/${{ github.repository }}.git
         run: |
           node --input-type=module <<'NODE'
           import { readFileSync } from "node:fs";
           const pkg = JSON.parse(readFileSync("package.json", "utf8"));
-          if (pkg.name !== "@klnap/revalidation") throw new Error("Unexpected npm package name.");
-          if (pkg.repository?.url !== `git+${process.env.EXPECTED_REPOSITORY}`) throw new Error("package.json repository.url must match this GitHub repository.");
+          const expectedRepository = "git+https://github.com/klnap/cache-invalidation.git";
+          if (pkg.name !== "@klnap/cache-invalidation") throw new Error("Unexpected npm package name.");
+          if (process.env.GITHUB_REPOSITORY !== "klnap/cache-invalidation") throw new Error("Rename the GitHub repository to klnap/cache-invalidation before release.");
+          if (pkg.repository?.url !== expectedRepository) throw new Error("package.json repository.url must match klnap/cache-invalidation.");
           if (pkg.publishConfig?.access !== "public" || pkg.publishConfig?.registry !== "https://registry.npmjs.org/") throw new Error("Publishing must target the public npm registry.");
           NODE
 

@@ -1,4 +1,4 @@
-# ADR-0001: Layered architecture (@klnap/revalidation)
+# ADR-0001: Layered architecture (@klnap/cache-invalidation)
 
 ## Status
 

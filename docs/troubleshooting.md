@@ -2,7 +2,7 @@
 
 | Symptom | Cause | Fix |
 | --- | --- | --- |
-| `401 Unauthorized` | Standard Webhooks signature is missing, invalid, or outside the accepted timestamp window. | Check that the producer and `revalidationHandler` use the same secret and that the original request body reaches the handler. |
+| `401 Unauthorized` | Standard Webhooks signature is missing, invalid, or outside the accepted timestamp window. | Check that the producer and `cacheInvalidationHandler` use the same secret and that the original request body reaches the handler. |
 | `403 Event source not allowed` | The event source is not in the handler's `allowedSources`. | Add the exact CloudEvents `source` URI to the local allowlist. |
 | `415 Unsupported media type` | Request content type is not a supported CloudEvents JSON format. | Send `application/cloudevents+json` or `application/cloudevents-batch+json`. |
 | `413 Request limit exceeded` | Body or event count exceeds the configured handler limit. | Reduce the batch size or set an appropriate transport limit. |

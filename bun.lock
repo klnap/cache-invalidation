@@ -3,7 +3,7 @@
   "configVersion": 1,
   "workspaces": {
     "": {
-      "name": "@klnap/revalidation",
+      "name": "@klnap/cache-invalidation",
       "dependencies": {
         "@standard-schema/spec": "^1.1.0",
         "standardwebhooks": "^1.3.0",
