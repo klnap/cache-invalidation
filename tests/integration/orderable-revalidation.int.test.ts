@@ -6,11 +6,11 @@ import { join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import type { CollectionConfig } from 'payload'
 import { Webhook } from 'standardwebhooks'
-import { defineRevalidation } from '../../src/consumers/next/define-revalidation.js'
+import { cacheInvalidationHandler } from '../../src/consumers/next/revalidation-handler.js'
+import { defineCache } from '../../src/consumers/next/define-cache.js'
 import { http } from '../../src/dispatchers/http/index.js'
-import { revalidationOrderableHooks } from '../../src/producers/payload/lifecycle/orderable-hooks.js'
-import { revalidation } from '../../src/producers/payload/plugin.js'
-import { resourceChangedEventType } from '../../src/core/resource-changed-schema.js'
+import { cacheInvalidationOrderableHooks } from '../../src/producers/payload/lifecycle/orderable-hooks.js'
+import { cacheInvalidation } from '../../src/producers/payload/plugin.js'
 
 const orderableDir = resolve(
   process.env.PAYLOAD_ORDERABLE_PACKAGE_DIR ??
@@ -23,7 +23,7 @@ const integration = enabled ? describe : describe.skip
 const source = 'https://cms.example/revalidation'
 const secret = `whsec_${Buffer.from('orderable-e2e-test-secret').toString('base64')}`
 const user = {
-  id: 'revalidation-orderable-test-user',
+  id: 'cacheInvalidation-orderable-test-user',
   collection: 'users',
   email: 'test@example.com',
 }
@@ -238,7 +238,7 @@ const reorder = async (input: {
   }
 }
 
-integration('real Payload orderable → revalidation HTTP integration (PostgreSQL)', () => {
+integration('real Payload orderable → cacheInvalidation HTTP integration (PostgreSQL)', () => {
   beforeAll(async () => {
     if (!databaseUrl) throw new Error('PAYLOAD_ORDERABLE_PKG_TEST_DATABASE_URL is required')
     const orderableRequire = createRequire(join(orderableDir, 'package.json'))
@@ -253,7 +253,7 @@ integration('real Payload orderable → revalidation HTTP integration (PostgreSQ
     digestOf = (await import(pathToFileURL(join(orderableDir, 'src/reorder/snapshot.ts')).href))
       .digestOf
 
-    const hooks = revalidationOrderableHooks()
+    const hooks = cacheInvalidationOrderableHooks()
     const instrumentedHooks = {
       beforeWrite: hooks.beforeWrite,
       onCommitted: async (
@@ -303,10 +303,11 @@ integration('real Payload orderable → revalidation HTTP integration (PostgreSQ
         secondary: { url: `${endpointUrl}/fail`, secret },
       },
     })
-    consumerPost = defineRevalidation({
-      secret,
-      rules: () => [],
-    }).POST
+    const cache = defineCache({
+      tags: { orderable: 'orderable' },
+      rules: ({ tags }) => ({ 'payload.collection.items': [tags.orderable] }),
+    })
+    consumerPost = cacheInvalidationHandler({ config: cache, secret })
 
     const access = {
       read: () => true,
@@ -317,7 +318,7 @@ integration('real Payload orderable → revalidation HTTP integration (PostgreSQ
       {
         slug: 'items',
         orderable: true,
-        custom: { revalidation: { identifier: 'slug' } },
+        custom: { cacheInvalidation: true },
         access,
         hooks: {
           beforeChange: [
@@ -336,7 +337,7 @@ integration('real Payload orderable → revalidation HTTP integration (PostgreSQ
       {
         slug: 'catalog',
         orderable: true,
-        custom: { revalidation: { identifier: 'slug' } },
+        custom: { cacheInvalidation: true },
         access,
         fields: [
           { name: 'title', type: 'text', required: true, localized: true },
@@ -345,7 +346,7 @@ integration('real Payload orderable → revalidation HTTP integration (PostgreSQ
       },
     ]
     const config = await payloadRuntime.buildConfig({
-      secret: 'orderable-revalidation-integration-secret',
+      secret: 'orderable-cacheInvalidation-integration-secret',
       db: postgresAdapter({
         idType: 'uuid',
         allowIDOnCreate: true,
@@ -364,7 +365,7 @@ integration('real Payload orderable → revalidation HTTP integration (PostgreSQ
           hooks: instrumentedHooks,
           collections: { catalog: { orderScope: 'locale' } },
         }),
-        revalidation({ source, dispatcher }),
+        cacheInvalidation({ source, dispatcher }),
       ],
       admin: { disable: true },
       typescript: { autoGenerate: false },
@@ -423,26 +424,16 @@ integration('real Payload orderable → revalidation HTTP integration (PostgreSQ
     const globalEvent = globalRequests[0]!.events[0]!
     const globalData = globalEvent.data as {
       operation: string
-      resource: Record<string, unknown>
-      affected: { operation: string; resource: Record<string, unknown> }[]
+      before: Record<string, unknown> | null
+      after: Record<string, unknown> | null
     }
     expect(globalEvent.source).toBe(source)
-    expect(globalEvent.type).toBe(resourceChangedEventType)
+    expect(globalEvent.type).toBe('payload.collection.items')
     expect(globalEvent.specversion).toBe('1.0')
     expect(typeof globalEvent.id).toBe('string')
     expect(globalData.operation).toBe('update')
-    expect(globalData.resource).toMatchObject({
-      type: 'payload.collection',
-      name: 'items',
-      id: itemIds[2],
-    })
-    expect(globalData.affected.every(({ operation }) => operation === 'update')).toBe(true)
-    expect(globalData.affected.map(({ resource }) => resource.id)).toContain(itemIds[2])
-    expect(
-      globalData.affected.some(
-        ({ resource }) => resource.id === itemIds[2] && resource.slug === 'charlie',
-      ),
-    ).toBe(true)
+    expect(globalData.before).not.toBeNull()
+    expect(globalData.after).toMatchObject({ id: itemIds[2], slug: 'charlie' })
 
     const repeat = await reorder({
       collection: 'items',
@@ -484,22 +475,11 @@ integration('real Payload orderable → revalidation HTTP integration (PostgreSQ
     expect(received.slice(localized.requestStart)).toHaveLength(2)
     const localizedData = received[localized.requestStart]!.events[0]!.data as {
       operation: string
-      resource: Record<string, unknown>
-      affected: { operation: string; resource: Record<string, unknown> }[]
+      before: Record<string, unknown> | null
+      after: Record<string, unknown> | null
     }
     expect(localizedData.operation).toBe('update')
-    expect(localizedData.resource).toMatchObject({
-      type: 'payload.collection',
-      name: 'catalog',
-      id: catalogIds[2],
-      locale: 'en',
-    })
-    expect(localizedData.affected.every(({ operation }) => operation === 'update')).toBe(true)
-    expect(
-      localizedData.affected
-        .filter(({ resource }) => resource.id === catalogIds[2])
-        .map(({ resource }) => resource.locale),
-    ).toEqual(['en'])
+    expect(localizedData.after).toMatchObject({ id: catalogIds[2], locale: 'en' })
   })
 
   it('discards queued events after rollback and preserves committed reorder when delivery fails', async () => {

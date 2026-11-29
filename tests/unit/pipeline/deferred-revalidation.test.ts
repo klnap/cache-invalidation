@@ -37,6 +37,8 @@ describe('deferRevalidationUntilCommit', () => {
       operation: 'update',
       locale: 'en',
       doc: { id: '1', slug: 'tower' },
+      before: { id: '1', slug: 'old-tower' },
+      after: { id: '1', slug: 'tower' },
     }
     const deferral = deferRevalidationUntilCommit(req)
 
@@ -51,13 +53,11 @@ describe('deferRevalidationUntilCommit', () => {
     expect(dispatcher.dispatch).not.toHaveBeenCalled()
     await deferral.flush()
     expect(dispatcher.dispatch).toHaveBeenCalledTimes(1)
-    expect(
-      (
-        dispatcher.dispatch.mock.calls[0]![0].events[0]!.data as {
-          affected: unknown[]
-        }
-      ).affected,
-    ).toHaveLength(1)
+    expect(dispatcher.dispatch.mock.calls[0]![0].events[0]!.data).toMatchObject({
+      operation: 'update',
+      before: { id: '1', slug: 'old-tower' },
+      after: { id: '1', slug: 'tower' },
+    })
   })
 
   it('discards deferred changes after rollback', async () => {
@@ -104,6 +104,8 @@ describe('deferRevalidationUntilCommit', () => {
       operation: 'update',
       locale: 'en',
       doc: { id: '1', slug: 'tower' },
+      before: { id: '1', slug: 'old-tower' },
+      after: { id: '1', slug: 'tower' },
     }
     const deferral = deferRevalidationUntilCommit(req)
     const logger = { error: () => {} }

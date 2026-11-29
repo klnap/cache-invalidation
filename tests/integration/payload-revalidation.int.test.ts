@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'bun:test'
 import type { CollectionConfig } from 'payload'
 
 import type { DispatchInput, DispatchOutcome } from '../../src/core/index.js'
-import { revalidation } from '../../src/producers/payload/plugin.js'
+import { cacheInvalidation } from '../../src/producers/payload/plugin.js'
 import { createTestPayload, type TestPayloadHandle } from './helpers/test-payload.js'
 
 const dispatches: DispatchInput[] = []
@@ -23,14 +23,33 @@ const findItems = (start: number) =>
     .flatMap((dispatch) => dispatch.events)
     .filter((event) => event.source === source)
     .flatMap((event) => {
-      const data = event.data as {
-        affected?: Array<{ operation: string; resource: Record<string, unknown> }>
+      const change = event.data as {
+        operation: string
+        before: Record<string, unknown> | null
+        after: Record<string, unknown> | null
+        affected?: Array<{ type: string; data: Record<string, unknown> }>
       }
-      return (data.affected ?? []).map(({ operation, resource }) => ({
+      const collection = event.type.split('.').at(-1)
+      const rows: Array<{
+        operation: string
+        collection: string | undefined
+        data: Record<string, unknown>
+      }> = []
+      for (const snapshot of [change.before, change.after]) {
+        if (snapshot) rows.push({ operation: change.operation, collection, data: snapshot })
+      }
+      for (const affected of change.affected ?? []) {
+        rows.push({
+          operation: change.operation,
+          collection: affected.type.split('.').at(-1),
+          data: affected.data,
+        })
+      }
+      return rows.map(({ operation, collection: name, data }) => ({
         operation,
-        collection: resource.name,
-        documentId: resource.id,
-        slug: resource.slug,
+        collection: name,
+        documentId: data.id,
+        slug: data.slug,
       }))
     })
 
@@ -41,20 +60,21 @@ const waitForDispatch = async (start: number): Promise<Array<Record<string, unkn
     if (items.length) return items
     await Bun.sleep(10)
   }
-  throw new Error('Payload revalidation dispatch did not arrive within 10 seconds')
+  throw new Error('Payload cacheInvalidation dispatch did not arrive within 10 seconds')
 }
 
-describe('Payload revalidation (SQLite integration)', () => {
+describe('Payload cacheInvalidation (SQLite integration)', () => {
   beforeAll(async () => {
     const collection: CollectionConfig = {
       slug: 'articles',
-      custom: { revalidation: { identifier: 'slug' } },
+      custom: { cacheInvalidation: true },
+      access: { read: () => true },
       fields: [
         { name: 'title', type: 'text', required: true },
         { name: 'slug', type: 'text', required: true },
       ],
     }
-    handle = await createTestPayload([collection], [revalidation({ source, dispatcher })])
+    handle = await createTestPayload([collection], [cacheInvalidation({ source, dispatcher })])
   })
 
   afterAll(async () => {
@@ -72,7 +92,7 @@ describe('Payload revalidation (SQLite integration)', () => {
       expect.objectContaining({
         operation: 'create',
         collection: 'articles',
-        documentId: String(created.id),
+        documentId: created.id,
         slug: 'original',
       }),
     )
@@ -92,13 +112,13 @@ describe('Payload revalidation (SQLite integration)', () => {
         expect.objectContaining({
           operation: 'update',
           collection: 'articles',
-          documentId: String(created.id),
+          documentId: created.id,
           slug: 'original',
         }),
         expect.objectContaining({
           operation: 'update',
           collection: 'articles',
-          documentId: String(created.id),
+          documentId: created.id,
           slug: 'updated',
         }),
       ]),
@@ -127,7 +147,7 @@ describe('Payload revalidation (SQLite integration)', () => {
       { title: 'Keep me' },
     )
     expect(await waitForDispatch(dispatchStart)).toContainEqual(
-      expect.objectContaining({ operation: 'create', documentId: String(created.id) }),
+      expect.objectContaining({ operation: 'create', documentId: created.id }),
     )
 
     nextOutcome = { status: 'accepted', results: [] }
@@ -137,7 +157,7 @@ describe('Payload revalidation (SQLite integration)', () => {
       expect.objectContaining({
         operation: 'delete',
         collection: 'articles',
-        documentId: String(created.id),
+        documentId: created.id,
       }),
     )
     await expect(

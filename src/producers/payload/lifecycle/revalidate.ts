@@ -89,13 +89,7 @@ const previousSnapshot = (
   args: RevalidateArgs,
   locale: string,
 ): PublicSnapshot | null | undefined =>
-  takePublicBefore(
-    args.req,
-    resourceType(args),
-    resourceSlug(args),
-    resourceId(args),
-    locale,
-  )
+  takePublicBefore(args.req, resourceType(args), resourceSlug(args), resourceId(args), locale)
 
 const compareOptions = (args: RevalidateArgs, options: RevalidationHookOptions) => {
   const meta = optionsFor(args, options)

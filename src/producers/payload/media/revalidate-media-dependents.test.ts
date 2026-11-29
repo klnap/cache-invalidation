@@ -4,6 +4,7 @@ import { getAtPath, mediaIdsEqual, resolveMediaId } from './media-references.ts'
 import { resolveMediaAffectedLocales } from './resolve-media-affected-locales.ts'
 import { resolveMediaDependentChanges } from './resolve-media-dependents.ts'
 import { createRevalidateMediaDependentsBeforeDelete } from './revalidate-media-dependents.ts'
+import { snapshotKey } from '../lifecycle/public-snapshots.ts'
 
 describe('media-references helpers', () => {
   it('resolves media ids from numbers, strings, and objects', () => {
@@ -50,7 +51,7 @@ describe('resolveMediaAffectedLocales', () => {
   }
 
   const mediaAltExcluded = {
-    mediaSchemaCustom: { revalidation: { excludeFields: ['alt'] } },
+    mediaSchemaCustom: { cacheInvalidation: { excludeFields: ['alt'] } },
   }
 
   it('returns empty when only excluded name changes', async () => {
@@ -59,7 +60,7 @@ describe('resolveMediaAffectedLocales', () => {
       mediaId: 1,
       doc: { id: 1, name: 'New label', url: '/a.jpg' },
       previousDoc: { id: 1, name: 'Old label', url: '/a.jpg' },
-      mediaSchemaCustom: { revalidation: { excludeFields: ['name'] } },
+      mediaSchemaCustom: { cacheInvalidation: { excludeFields: ['name'] } },
       req: {
         locale: 'en',
         query: {},
@@ -204,7 +205,7 @@ describe('resolveMediaAffectedLocales', () => {
           url: '/a.jpg',
           alt: { pl: 'old-pl', en: 'en-alt', de: 'de-alt' },
         },
-        mediaSchemaCustom: { revalidation: { excludeFields: ['alt'] } },
+        mediaSchemaCustom: { cacheInvalidation: { excludeFields: ['alt'] } },
         req: reqPlTab,
       })
 
@@ -235,7 +236,7 @@ describe('resolveMediaAffectedLocales', () => {
           url: '/old.jpg',
           alt: { pl: 'pl', en: 'en', de: 'de' },
         },
-        mediaSchemaCustom: { revalidation: { excludeFields: ['alt'] } },
+        mediaSchemaCustom: { cacheInvalidation: { excludeFields: ['alt'] } },
         req: reqPlTab,
       })
 
@@ -255,7 +256,7 @@ const socialMedia = {
   type: 'group',
   fields: [{ name: 'image', type: 'group', fields: [upload('asset')] }],
 }
-const optedIn = { revalidation: true }
+const optedIn = { cacheInvalidation: true }
 const testConfig = {
   collections: [
     { slug: 'media', fields: [], custom: optedIn },
@@ -475,11 +476,16 @@ describe('media dependency resolution failures', () => {
   const createRequest = (find: (args: { where?: Record<string, unknown> }) => Promise<unknown>) => {
     const errors = mock(() => {})
     const infos = mock(() => {})
-    const deferred: Array<{ changes: Array<{ doc: { id: string | number } }> }> = []
+    const deferred: Array<{
+      changes: Array<{ doc: { id: string | number }; affected?: Array<{ data: { id?: unknown } }> }>
+    }> = []
     const payload = {
       config: testConfig,
       collections: {},
       find,
+      findByID: mock(() =>
+        Promise.resolve({ id: 'resolved-parent', slug: 'resolved', title: 'Parent' }),
+      ),
       findGlobal: mock(() => Promise.resolve({})),
       logger: { error: errors, info: infos },
     }
@@ -487,7 +493,15 @@ describe('media dependency resolution failures', () => {
       payload,
       locale: 'en',
       query: {},
-      context: { __revalidationDeferred: deferred },
+      context: {
+        __revalidationDeferred: deferred,
+        __klnapRevalidationPublicSnapshots: Object.assign(Object.create(null), {
+          [`${snapshotKey('collection', 'media', 5)}\u0000en`]: {
+            id: 5,
+            url: '/media.jpg',
+          },
+        }),
+      },
     }
     return { deferred, errors, infos, payload, req }
   }
@@ -517,7 +531,10 @@ describe('media dependency resolution failures', () => {
       expect.stringContaining('media dependency resolution incomplete'),
     )
     expect(infos).toHaveBeenCalledWith(expect.stringContaining('dispatch'))
-    expect(deferred.flatMap((entry) => entry.changes.map((change) => change.doc.id))).toContain(
+    const dispatchedChanges = deferred.flatMap((entry) => entry.changes)
+    expect(dispatchedChanges).toHaveLength(1)
+    expect(dispatchedChanges[0]?.doc.id).toBe(5)
+    expect(dispatchedChanges[0]?.affected?.map((resource) => resource.data.id)).toContain(
       'resolved-parent',
     )
   })
@@ -541,6 +558,8 @@ describe('media dependency resolution failures', () => {
 
     expect(errors).toHaveBeenCalled()
     expect(infos).not.toHaveBeenCalledWith(expect.stringContaining('no references'))
-    expect(deferred).toEqual([])
+    const dispatchedChanges = deferred.flatMap((entry) => entry.changes)
+    expect(dispatchedChanges).toHaveLength(1)
+    expect(dispatchedChanges[0]?.affected).toEqual([])
   })
 })

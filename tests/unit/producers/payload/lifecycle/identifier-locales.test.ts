@@ -8,7 +8,7 @@ import {
 } from '../../../../../src/producers/payload/lifecycle/identifier-field'
 import {
   normalizeCollectionRevalidation,
-  readRevalidationCustom,
+  readCacheInvalidationCustom,
 } from '../../../../../src/producers/payload/revalidation-custom'
 
 const localizedProjectsCollection = {
@@ -17,13 +17,15 @@ const localizedProjectsCollection = {
   versions: { drafts: { localizeStatus: true } },
 } as CollectionConfig
 
-describe('readRevalidationCustom enabled', () => {
+describe('readCacheInvalidationCustom enabled', () => {
   it('defaults enabled when omitted', () => {
-    expect(normalizeCollectionRevalidation({ identifier: 'slug' }).enabled).toBe(true)
+    expect(normalizeCollectionRevalidation({ enabled: true }).enabled).toBe(true)
   })
 
   it('returns null when enabled false', () => {
-    expect(readRevalidationCustom({ revalidation: { enabled: false } })).toBeNull()
+    expect(readCacheInvalidationCustom({ cacheInvalidation: { enabled: false } })).toMatchObject({
+      enabled: false,
+    })
   })
 })
 

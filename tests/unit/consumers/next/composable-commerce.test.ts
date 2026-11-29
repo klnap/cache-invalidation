@@ -1,7 +1,10 @@
 import { beforeEach, describe, expect, it, mock } from 'bun:test'
 import { Webhook } from 'standardwebhooks'
 import * as v from 'valibot'
-import { resourceChangedEventType } from '../../../../src/core/resource-changed-schema.js'
+import {
+  resourceChangeV1DataSchema,
+  resourceChangeV1DataSchemaUri,
+} from '../../../../src/core/resource-changed-schema.js'
 
 const executionOrder: string[] = []
 const revalidateTag = mock((tag: string) => {
@@ -9,34 +12,17 @@ const revalidateTag = mock((tag: string) => {
 })
 const revalidatePath = mock((_path: string) => {})
 mock.module('next/cache.js', () => ({ revalidateTag, revalidatePath }))
-const { defineRevalidation } = await import('../../../../src/consumers/next/index.js')
+const { cacheInvalidationHandler, defineCache } = await import(
+  '../../../../src/consumers/next/index.js'
+)
 
 const secret = `whsec_${Buffer.from('commerce-test-secret').toString('base64')}`
 const medusaSource = 'https://commerce.example/events'
 const payloadSource = 'https://cms.example/revalidation'
-const operationSchema = v.picklist(['create', 'update', 'delete'])
 const medusaSchema = v.object({
-  operation: operationSchema,
-  resource: v.object({
-    type: v.string(),
-    name: v.optional(v.string()),
-    id: v.optional(v.string()),
-    slug: v.optional(v.string()),
-    locale: v.optional(v.string()),
-  }),
-  affected: v.array(
-    v.object({
-      operation: operationSchema,
-      resource: v.object({
-        type: v.string(),
-        name: v.optional(v.string()),
-        id: v.optional(v.string()),
-        slug: v.optional(v.string()),
-        locale: v.optional(v.string()),
-      }),
-    }),
-  ),
   productId: v.string(),
+  slug: v.string(),
+  locale: v.string(),
 })
 
 type ProjectionOperation = {
@@ -44,12 +30,19 @@ type ProjectionOperation = {
   source: 'editorial' | 'commerce'
 }
 
-const makeEvent = (source: string, type: string, data: unknown, id: string) => ({
+const makeEvent = (
+  source: string,
+  type: string,
+  data: unknown,
+  id: string,
+  dataschema?: string,
+) => ({
   specversion: '1.0',
   id: `rev_${id}`,
   source,
   type,
   datacontenttype: 'application/json',
+  ...(dataschema ? { dataschema } : {}),
   data,
 })
 
@@ -87,44 +80,41 @@ describe('composable commerce projection', () => {
     revalidatePath.mockClear()
   })
 
-  const makeConsumer = () =>
-    defineRevalidation({
-      secret,
-      schemas: { 'com.example.medusa.product.updated.v1': medusaSchema },
+  const makeConsumer = () => {
+    const config = defineCache({
+      schemas: {
+        'payload.collection.products': resourceChangeV1DataSchema,
+        'com.example.medusa.product.updated.v1': medusaSchema,
+      },
       tags: { product: '[locale]:product:[slug]' },
-      rules: ({ tags, on }) => [
-        on(
-          {
-            type: resourceChangedEventType,
-            affected: { type: 'payload.collection', name: 'products' },
-          },
-          ({ affected }) => ({
-            operations: [
-              {
-                layer: 'meilisearch',
-                value: {
-                  source: 'editorial',
-                  productIds: [
-                    ...new Set(
-                      affected.flatMap(({ resource }) => (resource.id ? [resource.id] : [])),
-                    ),
-                  ],
-                } satisfies ProjectionOperation,
-              },
-            ],
-            tags: affected.flatMap(({ resource }) =>
-              resource.locale && resource.slug
-                ? [tags.product({ locale: resource.locale, slug: resource.slug })]
+      rules: ({ tags, on }) => ({
+        'payload.collection.products': on('payload.collection.products', ({ data }) => {
+          const snapshots = [data.before, data.after].filter(
+            (snapshot): snapshot is Record<string, unknown> => snapshot !== null,
+          )
+          const current = data.after
+          return {
+            operations: current?.id
+              ? [
+                  {
+                    layer: 'meilisearch',
+                    value: {
+                      source: 'editorial',
+                      productIds: [String(current.id)],
+                    } satisfies ProjectionOperation,
+                  },
+                ]
+              : [],
+            tags: snapshots.flatMap((snapshot) =>
+              typeof snapshot.locale === 'string' && typeof snapshot.slug === 'string'
+                ? [tags.product({ locale: snapshot.locale, slug: snapshot.slug })]
                 : [],
             ),
-          }),
-        ),
-        on(
-          {
-            type: 'com.example.medusa.product.updated.v1',
-            affected: { type: 'medusa.product' },
-          },
-          ({ data, affected }) => ({
+          }
+        }),
+        'com.example.medusa.product.updated.v1': on(
+          'com.example.medusa.product.updated.v1',
+          ({ data }) => ({
             operations: [
               {
                 layer: 'meilisearch',
@@ -134,14 +124,10 @@ describe('composable commerce projection', () => {
                 } satisfies ProjectionOperation,
               },
             ],
-            tags: affected.flatMap(({ resource }) =>
-              resource.locale && resource.slug
-                ? [tags.product({ locale: resource.locale, slug: resource.slug })]
-                : [],
-            ),
+            tags: [tags.product({ locale: data.locale, slug: data.slug })],
           }),
         ),
-      ],
+      }),
       execute: {
         meilisearch: async ({ value }) => {
           const operation = value as ProjectionOperation
@@ -159,9 +145,11 @@ describe('composable commerce projection', () => {
         },
       },
     })
+    return cacheInvalidationHandler({ config, secret })
+  }
 
   it('projects Payload and Medusa changes before Next invalidation, including old and new identifiers', async () => {
-    const { POST } = makeConsumer()
+    const POST = makeConsumer()
     editorial.set('prod_1', { title: 'Wool coat' })
     commerce.set('prod_1', { price: 49 })
 
@@ -169,42 +157,14 @@ describe('composable commerce projection', () => {
       POST,
       makeEvent(
         payloadSource,
-        'com.klnap.revalidation.resource.changed.v1',
+        'payload.collection.products',
         {
           operation: 'update',
-          resource: {
-            type: 'payload.collection',
-            name: 'products',
-            id: 'prod_1',
-            locale: 'en',
-            slug: 'winter-coat',
-          },
-          affected: [
-            {
-              operation: 'update',
-              resource: {
-                type: 'payload.collection',
-                name: 'products',
-                id: 'prod_1',
-                locale: 'en',
-                slug: 'coat',
-                identifiers: { sku: 'OLD-1' },
-              },
-            },
-            {
-              operation: 'update',
-              resource: {
-                type: 'payload.collection',
-                name: 'products',
-                id: 'prod_1',
-                locale: 'en',
-                slug: 'winter-coat',
-                identifiers: { sku: 'NEW-1' },
-              },
-            },
-          ],
+          before: { id: 'prod_1', locale: 'en', slug: 'coat' },
+          after: { id: 'prod_1', locale: 'en', slug: 'winter-coat' },
         },
         'payload-product-update',
+        resourceChangeV1DataSchemaUri,
       ),
     )
 
@@ -225,20 +185,9 @@ describe('composable commerce projection', () => {
         medusaSource,
         'com.example.medusa.product.updated.v1',
         {
-          operation: 'update',
-          resource: { type: 'medusa.product', id: 'prod_1', slug: 'winter-coat', locale: 'en' },
-          affected: [
-            {
-              operation: 'update',
-              resource: {
-                type: 'medusa.product',
-                id: 'prod_1',
-                slug: 'winter-coat',
-                locale: 'en',
-              },
-            },
-          ],
           productId: 'prod_1',
+          slug: 'winter-coat',
+          locale: 'en',
         },
         'medusa-product-update',
       ),
@@ -256,7 +205,7 @@ describe('composable commerce projection', () => {
   })
 
   it('does not invalidate Next.js caches when indexing fails', async () => {
-    const { POST } = makeConsumer()
+    const POST = makeConsumer()
     editorial.set('prod_1', { title: 'Wool coat' })
     commerce.set('prod_1', { price: 49 })
     meilisearchReadModel.set('prod_1', { title: 'Old coat', price: 39 })
@@ -266,34 +215,14 @@ describe('composable commerce projection', () => {
       POST,
       makeEvent(
         payloadSource,
-        'com.klnap.revalidation.resource.changed.v1',
+        'payload.collection.products',
         {
           operation: 'update',
-          resource: { type: 'payload.collection', name: 'products', id: 'prod_1' },
-          affected: [
-            {
-              operation: 'update',
-              resource: {
-                type: 'payload.collection',
-                name: 'products',
-                id: 'prod_1',
-                locale: 'en',
-                slug: 'old-coat',
-              },
-            },
-            {
-              operation: 'update',
-              resource: {
-                type: 'payload.collection',
-                name: 'products',
-                id: 'prod_1',
-                locale: 'en',
-                slug: 'new-coat',
-              },
-            },
-          ],
+          before: { id: 'prod_1', locale: 'en', slug: 'old-coat' },
+          after: { id: 'prod_1', locale: 'en', slug: 'new-coat' },
         },
         'payload-index-failure',
+        resourceChangeV1DataSchemaUri,
       ),
     )
 

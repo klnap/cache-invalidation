@@ -2,35 +2,40 @@ import { describe, expect, it } from 'bun:test'
 
 import {
   normalizeCollectionRevalidation,
-  normalizeIdentifiers,
-  RevalidationIdentifierError,
+  normalizeGlobalRevalidation,
 } from './revalidation-custom.ts'
 
-describe('normalizeIdentifiers (string | string[] contract)', () => {
-  it('treats a single string as one identifier', () => {
-    expect(normalizeIdentifiers('slug')).toEqual(['slug'])
-    expect(normalizeCollectionRevalidation({ identifier: 'slug' }).identifier).toBe('slug')
-  })
-
-  it('treats a missing or blank identifier as none', () => {
-    expect(normalizeIdentifiers(undefined)).toEqual([])
-    expect(normalizeIdentifiers('   ')).toEqual([])
-  })
-
-  it('keeps every entry of an array, in order, trimmed and deduplicated', () => {
-    expect(normalizeIdentifiers(['slug', ' externalId ', 'slug'])).toEqual(['slug', 'externalId'])
-    expect(normalizeCollectionRevalidation({ identifier: ['slug', 'externalId'] })).toMatchObject({
-      identifiers: ['slug', 'externalId'],
-      identifier: 'slug',
+describe('Payload cache invalidation options', () => {
+  it('defaults collections to enabled with both lifecycle hooks', () => {
+    expect(normalizeCollectionRevalidation(true)).toEqual({
+      enabled: true,
+      hooks: ['afterChange', 'afterDelete'],
     })
   })
 
-  it('rejects an empty array, empty entries and non-string entries', () => {
-    expect(() => normalizeIdentifiers([])).toThrow(RevalidationIdentifierError)
-    expect(() => normalizeIdentifiers(['slug', ''])).toThrow(RevalidationIdentifierError)
-    expect(() => normalizeIdentifiers(['slug', 3 as unknown as string])).toThrow(
-      RevalidationIdentifierError,
-    )
-    expect(() => normalizeIdentifiers({ slug: true })).toThrow(RevalidationIdentifierError)
+  it('preserves filtering, projection, exclusions, and explicit hook selection', () => {
+    const filter = () => true
+    const projection = ({ data }: { data: Record<string, unknown> }) => data
+    expect(
+      normalizeCollectionRevalidation({
+        filter,
+        projection,
+        excludeFields: ['updatedAt'],
+        hooks: ['afterChange'],
+      }),
+    ).toEqual({
+      enabled: true,
+      hooks: ['afterChange'],
+      filter,
+      projection,
+      excludeFields: ['updatedAt'],
+    })
+  })
+
+  it('keeps globals limited to afterChange', () => {
+    expect(normalizeGlobalRevalidation(true)).toEqual({
+      enabled: true,
+      hooks: ['afterChange'],
+    })
   })
 })

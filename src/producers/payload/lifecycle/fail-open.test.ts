@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'bun:test'
 import { runRevalidationHookFailOpen } from './revalidate.js'
+import { snapshotKey } from './public-snapshots.js'
 
 describe('read errors while building an event', () => {
   it('are logged and do not reject the save', async () => {
@@ -21,12 +22,20 @@ describe('read errors while building an event', () => {
           collections: {},
         },
         locale: 'en',
-        context: {},
+        context: {
+          __klnapRevalidationPublicSnapshots: Object.assign(Object.create(null), {
+            [`${snapshotKey('collection', 'pages', 1)}\u0000en`]: {
+              id: 1,
+              slug: 'a',
+              title: 'Before',
+            },
+          }),
+        },
         query: {},
       },
       collection: {
         slug: 'pages',
-        custom: { revalidation: true },
+        custom: { cacheInvalidation: true },
         versions: { drafts: false },
         fields: [],
       },

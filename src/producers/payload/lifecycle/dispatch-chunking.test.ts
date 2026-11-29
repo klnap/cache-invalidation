@@ -20,15 +20,19 @@ describe('postRevalidationChanges', () => {
       operation: 'update',
       locale: 'en',
       doc: { id: index, slug: `page-${index}` },
+      before: { id: index, slug: `old-page-${index}` },
+      after: { id: index, slug: `page-${index}` },
     }))
 
     await postRevalidationChanges({ changes, source, logger, dispatcher: dispatcher as never })
 
     expect(sent).toHaveLength(1)
-    expect(sent[0]!.events).toHaveLength(1)
-    expect((sent[0]!.events[0] as { data: { affected: unknown[] } }).data.affected).toHaveLength(
-      250,
-    )
+    expect(sent[0]!.events).toHaveLength(250)
+    expect(
+      (sent[0]!.events as Array<{ data: { before: unknown; after: unknown } }>).every(
+        (event) => event.data.before !== undefined && event.data.after !== undefined,
+      ),
+    ).toBe(true)
   })
 
   it('sends nothing when no changes exist', async () => {

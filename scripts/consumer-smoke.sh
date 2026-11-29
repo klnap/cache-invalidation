@@ -35,21 +35,21 @@ JSON
 npm install --no-audit --no-fund "$tarball" >/dev/null
 cat > minimal-smoke.mjs <<'JS'
 import assert from 'node:assert/strict'
-import * as core from '@klnap/revalidation'
-import { http } from '@klnap/revalidation/dispatchers/http'
+import * as core from '@klnap/cache-invalidation'
+import { http } from '@klnap/cache-invalidation/dispatchers/http'
 
 assert.equal(typeof core, 'object')
 assert.equal(typeof http, 'function')
-assert.equal(typeof core.resourceChangedSchema['~standard'].validate, 'function')
-assert.equal(core.resourceChangedEventType, 'com.klnap.revalidation.resource.changed.v1')
+assert.equal(typeof core.resourceChangeV1DataSchema['~standard'].validate, 'function')
+assert.equal(core.resourceChangeV1DataSchemaUri, 'urn:klnap:revalidation:resource-change:v1')
 assert.equal(await import('next/cache.js').then(() => true, () => false), false)
 assert.equal(await import('payload').then(() => true, () => false), false)
 console.log('optional peer isolation OK')
 JS
 node minimal-smoke.mjs
 cat > consumer.mts <<'TS'
-import type { CloudEvent, Dispatcher } from '@klnap/revalidation'
-import { http } from '@klnap/revalidation/dispatchers/http'
+import type { CloudEvent, Dispatcher } from '@klnap/cache-invalidation'
+import { http } from '@klnap/cache-invalidation/dispatchers/http'
 
 const event: CloudEvent = {
   specversion: '1.0',
@@ -86,23 +86,23 @@ cat > package.json <<'JSON'
 JSON
 npm install --no-audit --no-fund "$tarball" "payload@$payload_version" >/dev/null
 cat > payload-only.mts <<'TS'
-import type { Dispatcher } from '@klnap/revalidation'
-import { revalidation } from '@klnap/revalidation/producers/payload'
-import { http } from '@klnap/revalidation/dispatchers/http'
+import type { Dispatcher } from '@klnap/cache-invalidation'
+import { cacheInvalidation } from '@klnap/cache-invalidation/producers/payload'
+import { http } from '@klnap/cache-invalidation/dispatchers/http'
 import type { Plugin } from 'payload'
 
 const dispatcher: Dispatcher = http({
   targets: { website: { url: 'https://example.test/revalidate', secret: 'whsec_c2VjcmV0' } },
 })
-const plugin: Plugin = revalidation({ source: 'https://cms.example/events', dispatcher })
+const plugin: Plugin = cacheInvalidation({ source: 'https://cms.example/events', dispatcher })
 void plugin
 TS
 cat > payload-only.mjs <<'JS'
 import assert from 'node:assert/strict'
-import { revalidation } from '@klnap/revalidation/producers/payload'
-import { http } from '@klnap/revalidation/dispatchers/http'
+import { cacheInvalidation } from '@klnap/cache-invalidation/producers/payload'
+import { http } from '@klnap/cache-invalidation/dispatchers/http'
 
-const plugin = revalidation({
+const plugin = cacheInvalidation({
   source: 'https://cms.example/events',
   dispatcher: http({
     targets: { website: { url: 'https://example.test/revalidate', secret: 'whsec_c2VjcmV0' } },
@@ -136,30 +136,30 @@ JSON
 npm install --no-audit --no-fund \
   "$tarball" "next@$next_version" react@19.3.1 react-dom@19.3.1 >/dev/null
 cat > next-only.mts <<'TS'
-import { defineRevalidation, type CacheProfile } from '@klnap/revalidation/consumers/next'
+import { defineCache, cacheInvalidationHandler, type CacheProfile } from '@klnap/cache-invalidation/consumers/next'
 import type { NextConfig } from 'next'
 
 const cacheProfile: CacheProfile = { expire: 0 }
 const nextConfig: NextConfig = { cacheComponents: true }
-const handler = defineRevalidation({
-  secret: 'whsec_c2VjcmV0',
+const cache = defineCache({
   tags: { pages: 'pages' },
   rules: ({ tags }) => ({ 'payload.collection.pages': [tags.pages] }),
 })
+const handler = cacheInvalidationHandler({ config: cache, secret: 'whsec_c2VjcmV0' })
 void cacheProfile
 void nextConfig
-void handler.POST
+void handler
 TS
 cat > next-only.mjs <<'JS'
 import assert from 'node:assert/strict'
-import { defineRevalidation } from '@klnap/revalidation/consumers/next'
+import { defineCache, cacheInvalidationHandler } from '@klnap/cache-invalidation/consumers/next'
 
-const handler = defineRevalidation({
-  secret: 'whsec_c2VjcmV0',
+const cache = defineCache({
   tags: { pages: 'pages' },
   rules: ({ tags }) => ({ 'payload.collection.pages': [tags.pages] }),
 })
-assert.equal(typeof handler.POST, 'function')
+const handler = cacheInvalidationHandler({ config: cache, secret: 'whsec_c2VjcmV0' })
+assert.equal(typeof handler, 'function')
 assert.equal(await import('payload').then(() => true, () => false), false)
 console.log('Next-only isolation OK')
 JS
@@ -206,30 +206,28 @@ JSON
 node "$work/runtime.mjs"
 cat > smoke.mjs <<'JS'
 import assert from 'node:assert/strict'
-import { defineRevalidation } from '@klnap/revalidation/consumers/next'
-import { http } from '@klnap/revalidation/dispatchers/http'
-import { revalidation } from '@klnap/revalidation/producers/payload'
-import { resourceChangedEventType, resourceChangedSchema } from '@klnap/revalidation'
+import { defineCache, cacheInvalidationHandler } from '@klnap/cache-invalidation/consumers/next'
+import { http } from '@klnap/cache-invalidation/dispatchers/http'
+import { cacheInvalidation } from '@klnap/cache-invalidation/producers/payload'
+import { resourceChangeV1DataSchemaUri, resourceChangeV1DataSchema } from '@klnap/cache-invalidation'
 import { sqliteAdapter } from '@payloadcms/db-sqlite'
 import { buildConfig, getPayload } from 'payload'
 
-assert.equal(typeof defineRevalidation, 'function')
+assert.equal(typeof defineCache, 'function')
 assert.equal(typeof http, 'function')
-assert.equal(typeof resourceChangedSchema['~standard'].validate, 'function')
-assert.equal(resourceChangedEventType, 'com.klnap.revalidation.resource.changed.v1')
+assert.equal(typeof resourceChangeV1DataSchema['~standard'].validate, 'function')
+assert.equal(resourceChangeV1DataSchemaUri, 'urn:klnap:revalidation:resource-change:v1')
 
 const secret = `whsec_${Buffer.from('smoke-secret').toString('base64')}`
-const { tags, POST } = defineRevalidation({
-  secret,
+const cache = defineCache({
   tags: { page: '[locale]:page:[slug]' },
   paths: { page: '/[locale]/[slug]' },
   rules: ({ tags, paths }) => ({
-    'payload.collection.articles': {
-      tags: [tags.page],
-      paths: [paths.page],
-    },
+    'payload.collection.articles': [tags.page, paths.page],
   }),
 })
+const { tags } = cache
+const POST = cacheInvalidationHandler({ config: cache, secret })
 assert.equal(typeof POST, 'function')
 assert.equal(tags.page({ locale: 'en', slug: 'about' }), 'en:page:about')
 assert.throws(() => tags.page({ locale: 'en' }), /missing param\(s\): slug/)
@@ -243,7 +241,7 @@ const dispatcher = {
 }
 const config = await buildConfig({
   secret: 's',
-  plugins: [revalidation({ source: 'https://cms.example/revalidation', dispatcher })],
+  plugins: [cacheInvalidation({ source: 'https://cms.example/revalidation', dispatcher })],
   db: sqliteAdapter({
     client: { url: `file:${process.cwd()}/smoke.db` },
     push: true,
@@ -252,7 +250,8 @@ const config = await buildConfig({
   collections: [
     {
       slug: 'articles',
-      custom: { revalidation: { identifier: 'slug' } },
+      custom: { cacheInvalidation: {} },
+      access: { read: () => true },
       fields: [{ name: 'slug', type: 'text', required: true }],
     },
   ],

@@ -4,34 +4,36 @@ import type { Config } from 'payload'
 import type { DispatchOutcome } from '../../core'
 import { http } from '../../dispatchers/http/index.js'
 
-import { revalidation } from './plugin.ts'
-import { readRevalidationCustom } from './revalidation-custom.ts'
+import { cacheInvalidation } from './plugin.ts'
+import { readCacheInvalidationCustom } from './revalidation-custom.ts'
 
 const source = 'https://cms.example/revalidation'
 
-describe('readRevalidationCustom', () => {
+describe('readCacheInvalidationCustom', () => {
   it('reads true', () => {
-    expect(readRevalidationCustom({ revalidation: true })).toBe(true)
+    expect(readCacheInvalidationCustom({ cacheInvalidation: true })).toBe(true)
   })
 
   it('reads options object', () => {
-    expect(readRevalidationCustom({ revalidation: { hooks: ['afterChange'] } })).toEqual({
+    expect(readCacheInvalidationCustom({ cacheInvalidation: { hooks: ['afterChange'] } })).toEqual({
       hooks: ['afterChange'],
     })
   })
 
   it('returns null when absent', () => {
-    expect(readRevalidationCustom({})).toBeNull()
+    expect(readCacheInvalidationCustom({})).toBeUndefined()
   })
 
   it('returns null when enabled false', () => {
-    expect(readRevalidationCustom({ revalidation: { enabled: false } })).toBeNull()
+    expect(readCacheInvalidationCustom({ cacheInvalidation: { enabled: false } })).toEqual({
+      enabled: false,
+    })
   })
 })
 
-describe('revalidation plugin', () => {
+describe('cacheInvalidation plugin', () => {
   it('accepts an explicitly constructed dispatcher without depending on HTTP', () => {
-    const plugin = revalidation({
+    const plugin = cacheInvalidation({
       source,
       dispatcher: http({
         targets: {
@@ -55,21 +57,21 @@ describe('revalidation plugin', () => {
       }),
     ).toThrow()
     expect(() =>
-      revalidation({
+      cacheInvalidation({
         source,
         dispatcher: { targets: {} } as never,
       }),
-    ).toThrow('dispatcher must implement the Dispatcher contract')
+    ).toThrow('http dispatcher requires targets')
     expect(() =>
-      revalidation({
+      cacheInvalidation({
         source: 'not-an-absolute-uri',
         dispatcher: { dispatch: async () => ({ status: 'accepted' as const, results: [] }) },
       }),
     ).toThrow('source must be an absolute URI')
   })
 
-  it('wires hooks from custom.revalidation only', () => {
-    const plugin = revalidation({
+  it('wires hooks from custom.cacheInvalidation only', () => {
+    const plugin = cacheInvalidation({
       source,
       dispatcher: {
         default: {
@@ -80,11 +82,11 @@ describe('revalidation plugin', () => {
 
     const config = plugin({
       collections: [
-        { slug: 'projects', fields: [], custom: { revalidation: true } },
+        { slug: 'projects', fields: [], custom: { cacheInvalidation: true } },
         { slug: 'users', fields: [] },
       ],
       globals: [
-        { slug: 'home-page', fields: [], custom: { revalidation: true } },
+        { slug: 'home-page', fields: [], custom: { cacheInvalidation: true } },
         { slug: 'settings', fields: [] },
       ],
     } as unknown as Config) as Config
@@ -98,7 +100,7 @@ describe('revalidation plugin', () => {
 
   it('preserves host collections and endpoints without adding queue infrastructure', () => {
     const endpoint = { path: '/host-endpoint', method: 'get' } as never
-    const plugin = revalidation({
+    const plugin = cacheInvalidation({
       source,
       dispatcher: { dispatch: async () => ({ status: 'accepted' as const, results: [] }) },
     })
@@ -112,15 +114,15 @@ describe('revalidation plugin', () => {
     expect(config.endpoints).toEqual([endpoint])
   })
 
-  it('rejects applying the plugin twice instead of duplicating revalidation hooks', () => {
-    const plugin = revalidation({
+  it('rejects applying the plugin twice instead of duplicating cacheInvalidation hooks', () => {
+    const plugin = cacheInvalidation({
       source,
       dispatcher: {
         dispatch: async () => ({ status: 'accepted' as const, results: [] }),
       },
     })
     const once = plugin({
-      collections: [{ slug: 'projects', fields: [], custom: { revalidation: true } }],
+      collections: [{ slug: 'projects', fields: [], custom: { cacheInvalidation: true } }],
     } as unknown as Config) as Config
 
     expect(() => plugin({ ...once })).toThrow('plugin is already applied')
@@ -145,7 +147,7 @@ describe('revalidation plugin', () => {
         return { status: 'accepted' as const, results: [] }
       },
     }
-    const plugin = revalidation({
+    const plugin = cacheInvalidation({
       source,
       dispatcher: { default: primary, fallback },
     })
@@ -161,6 +163,8 @@ describe('revalidation plugin', () => {
           operation: 'update',
           locale: 'pl',
           doc: { id: '1', slug: 'a' },
+          before: { id: '1', slug: 'a' },
+          after: { id: '1', slug: 'a' },
         },
       ],
       source,
@@ -192,7 +196,7 @@ describe('revalidation plugin', () => {
         return { status: 'accepted' as const, results: [] }
       },
     }
-    const plugin = revalidation({
+    const plugin = cacheInvalidation({
       source,
       dispatcher: { default: primary, fallback },
     })
@@ -208,6 +212,8 @@ describe('revalidation plugin', () => {
           operation: 'update',
           locale: 'pl',
           doc: { id: '1' },
+          before: { id: '1' },
+          after: { id: '1' },
         },
       ],
       source,
