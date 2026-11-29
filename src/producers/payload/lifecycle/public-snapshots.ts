@@ -8,10 +8,22 @@ import type {
 import type { PayloadCacheInvalidationOptions } from '../revalidation-custom.js'
 
 import { listLocales, toTypedLocale } from './locale.js'
+import { draftVersionsEnabled } from './skip-rules.js'
+import { hasLocalizedDraftStatus, isLocalePublished } from './locale-published.js'
 import { revalidationLogError } from './log.js'
 import type { RevalidateArgs } from './types.js'
 
 export type PublicSnapshot = Record<string, unknown>
+
+export const isPublicSnapshot = (
+  args: RevalidateArgs,
+  snapshot: PublicSnapshot,
+  locale: string,
+): boolean => {
+  const schema = 'collection' in args ? args.collection : args.global
+  if (!draftVersionsEnabled(schema)) return true
+  return isLocalePublished(snapshot._status, locale, hasLocalizedDraftStatus(schema))
+}
 
 export const projectPayloadSnapshot = (
   data: PublicSnapshot,
@@ -136,7 +148,8 @@ const readLocalesBeforeWrite = async (args: RevalidateArgs): Promise<void> => {
   for (const locale of listLocales(args.req)) {
     const entryKey = `${key}\u0000${locale}`
     if (!Object.hasOwn(store, entryKey)) {
-      store[entryKey] = await readPublicSnapshot(args, locale)
+      const snapshot = await readPublicSnapshot(args, locale)
+      store[entryKey] = snapshot && isPublicSnapshot(args, snapshot, locale) ? snapshot : null
     }
   }
 }

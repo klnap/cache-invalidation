@@ -24,6 +24,7 @@ import {
 import { resolveOrderableNeighborChanges } from './orderable-neighbors.js'
 import {
   clearPublicBefore,
+  isPublicSnapshot,
   type PublicSnapshot,
   projectPayloadSnapshot,
   readPublicSnapshot,
@@ -125,7 +126,8 @@ const run = async (
       throw new Error(`Public previous state unavailable for ${type}.${slug} (${locale})`)
     }
     const before = beforeValue ? addRepresentationFields(beforeValue, args, locale) : null
-    const afterValue = operation === 'delete' ? null : await readPublicSnapshot(args, locale)
+    const afterRead = operation === 'delete' ? null : await readPublicSnapshot(args, locale)
+    const afterValue = afterRead && isPublicSnapshot(args, afterRead, locale) ? afterRead : null
     const after = afterValue ? addRepresentationFields(afterValue, args, locale) : null
 
     if (before === null && after === null) continue
