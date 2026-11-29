@@ -111,7 +111,7 @@ const run = async (
   dispatcher: Dispatcher,
   hookOptions: RevalidationHookOptions,
 ): Promise<void> => {
-  const { req, doc } = args
+  const { req } = args
   const logger = req.payload.logger
   const operation = getOperation(args)
   if (isLocaleRestoreReq(req) || isDraftSave(req)) return
