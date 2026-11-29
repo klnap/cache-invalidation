@@ -7,6 +7,7 @@ import {
 import {
   type BuiltPaths,
   type BuiltTags,
+  PATH_SCOPE_SYMBOL,
   PATH_SYMBOL,
   type PathTemplate,
   TAG_SYMBOL,
@@ -73,9 +74,32 @@ export const buildTagDefs = <T extends Record<string, TagTemplate>>(tags: T): Bu
 
 export const buildPathDefs = <T extends Record<string, PathTemplate>>(paths: T): BuiltPaths<T> => {
   const out = {} as BuiltPaths<T>
-  for (const [id, template] of Object.entries(paths)) {
-    if (typeof template !== 'string' || !template.startsWith('/') || template.length > 1024) {
+  for (const [id, declaration] of Object.entries(paths)) {
+    const scoped = Array.isArray(declaration)
+    const template = scoped ? declaration[0] : declaration
+    const scope = scoped ? declaration[1] : undefined
+    if (
+      typeof template !== 'string' ||
+      !template.startsWith('/') ||
+      template.length > 1024 ||
+      (scoped && scope !== 'page' && scope !== 'layout')
+    ) {
       throw new Error(`Path template "${id}" must start with "/" and fit within 1024 characters`)
+    }
+    if (scoped && !/^\/(?:[^?#]*)$/.test(template)) {
+      throw new Error(`Scoped path pattern "${id}" is invalid`)
+    }
+    if (scoped) {
+      const fn = (() => template) as ReturnType<typeof builderFromTemplate>
+      Object.defineProperty(fn, PATH_SYMBOL, { value: id, enumerable: false })
+      Object.defineProperty(fn, PATH_SCOPE_SYMBOL, { value: scope, enumerable: false })
+      Object.defineProperty(fn, TAG_TEMPLATE_KEYS, {
+        // Scoped route patterns are literal, so route parameters are not tag template keys.
+        value: compileTagTemplate(''),
+        enumerable: false,
+      })
+      out[id as keyof T] = fn as BuiltPaths<T>[keyof T]
+      continue
     }
     const fn = builderFromTemplate(id, template, false, true)
     Object.defineProperty(fn, PATH_SYMBOL, { value: id, enumerable: false })
