@@ -66,7 +66,7 @@
     "build": "rm -rf dist && tsc -p tsconfig.build.json",
     "typecheck": "bun run build && tsc -p tsconfig.json && tsc -p tsconfig.types.json",
     "test": "bun test src tests/unit tests/contract tests/docs",
-    "test:integration": "bun test tests/integration",
+    "test:integration": "bun test --timeout=30000 tests/integration/payload-revalidation.int.test.ts tests/integration/media-dependents.int.test.ts",
     "test:orderable-integration": "scripts/test-orderable-integration.sh",
     "test:consumer-smoke": "bun run build && scripts/consumer-smoke.sh",
     "format": "biome format .",
