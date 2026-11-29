@@ -34,5 +34,5 @@ The dispatcher receives validated `CloudEvent` values. Return a
 confirm delivery. The built-in HTTP dispatcher's retry, signing, filtering, and deadline behavior
 does not apply to custom implementations.
 
-Batching stays inside each dispatcher. See the [public dispatcher types](../concepts/event-contract.md#dispatcher-contract) and the
+Batching stays inside each dispatcher. See the [event and dispatcher contracts](../concepts/event-contract.md) and the
 [HTTP dispatcher guide](./http.md) for the built-in implementation.

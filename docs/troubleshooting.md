@@ -10,5 +10,5 @@
 | `500 Internal server error` | Cache operation or custom execution failed. | Inspect consumer logs and the failed operation outcome. |
 | No cache change after delivery | The event type has no rule, the cached function lacks the matching tag, or its tag differs from the planned tag. | Check ignored-event outcomes, rule keys, and `cacheTag()` values. |
 | Old route remains cached | A concrete path or route-pattern scope does not match the intended Next.js route. | Check path parameters and use a scoped tuple for literal `page` or `layout` invalidation. |
-| Media edit misses dependent content | The media field shape is unsupported or the dependent resource is not enabled for revalidation. | Check [media dependency support](producers/payload-media-dependencies.md#supported-references) and resource configuration. |
+| Media edit misses dependent content | The media field shape is unsupported or the dependent resource is not enabled for cache invalidation. | Check [media dependency support](producers/payload-media-dependencies.md#supported-relationships) and resource configuration. |
 | Payload logs a delivery failure | Synchronous best-effort dispatch failed or exhausted bounded retries. | Check target URL, timeout, secret, and dispatcher logs. The Payload save remains fail-open. |
