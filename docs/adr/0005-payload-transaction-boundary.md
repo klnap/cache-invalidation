@@ -15,7 +15,7 @@ notification, and an operation may still fail or roll back after a hook runs.
 - Keep the ordinary Payload plugin direct and fail-open.
 - Describe hook-triggered delivery as best-effort. A timer must not be called or documented as
   post-commit behavior.
-- Preserve the internal deferral mechanism used by `revalidationOrderableHooks()`. It flushes when
+- Preserve the internal deferral mechanism used by `cacheInvalidationOrderableHooks()`. It flushes when
   the host calls `onCommitted` and discards when the host calls `onRolledBack`.
 - State that this package tests its callback behavior, not the host's transaction ordering. Do not
   claim post-commit behavior without an integration test against the host version in use.

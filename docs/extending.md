@@ -22,5 +22,5 @@ durable job system. See [reliability](reliability.md).
 
 ## Payload orderable hooks
 
-Use the exported `revalidationOrderableHooks` integration when its transaction callback contract
+Use the exported `cacheInvalidationOrderableHooks` integration when its transaction callback contract
 applies. Ordinary Payload hooks do not gain post-commit guarantees. See [Payload](producers/payload.md).

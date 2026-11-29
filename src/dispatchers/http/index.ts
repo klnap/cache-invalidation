@@ -21,7 +21,7 @@ import {
 } from '../../core/index.js'
 import { type TargetConfig, toTargetList, validateTarget } from './targets.js'
 
-export type { RevalidationTarget, TargetConfig } from './targets.js'
+export type { CacheInvalidationTarget, TargetConfig } from './targets.js'
 export type HttpDispatchInput = DispatchInput & { targets?: readonly string[] }
 export type HttpDispatcher = Omit<Dispatcher, 'dispatch'> & {
   dispatch(input: HttpDispatchInput): Promise<DispatchOutcome>

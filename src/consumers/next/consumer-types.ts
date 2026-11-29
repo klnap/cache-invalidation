@@ -4,75 +4,85 @@ import type { Logger } from '../../core/types.js'
 import type {
   BuiltPaths,
   BuiltTags,
+  PathDeclarations,
   PathReference,
-  PathTemplate,
+  TagDeclarations,
   TagReference,
-  TagTemplate,
 } from './host-types.js'
 
 export type SchemaMap = Record<string, StandardSchemaV1>
 export type SchemaOutput<TSchema> =
   TSchema extends StandardSchemaV1<unknown, infer TOutput> ? TOutput : never
 export type CacheProfile = NonNullable<Parameters<typeof import('next/cache.js').revalidateTag>[1]>
-export const RULE_EVENT_TYPE: unique symbol = Symbol.for('@klnap/revalidation/ruleEventType')
+export const RULE_EVENT_TYPE: unique symbol = Symbol.for('@klnap/cache-invalidation/ruleEventType')
+export const RULE_DESCRIPTOR: unique symbol = Symbol.for('@klnap/cache-invalidation/ruleDescriptor')
 
-type TagOperation<TTags extends Record<string, TagTemplate>> =
-  | TagReference<keyof TTags & string>
-  | string
-  | readonly [TagReference<keyof TTags & string> | string, CacheProfile?]
-type PathTemplateText<T> = T extends readonly [infer TPath extends string, 'page' | 'layout']
-  ? TPath
-  : T extends string
-    ? T
+type NonEmpty<T> = readonly [T, ...T[]]
+type RecursiveLeaves<T> = T extends (...args: never[]) => string
+  ? T
+  : T extends object
+    ? RecursiveLeaves<T[keyof T]>
     : never
-type PathParams<T extends string> = T extends `${string}[${infer K}]${infer Rest}`
-  ? K | PathParams<Rest>
-  : never
-type ScopedPathKeys<TPaths extends Record<string, PathTemplate>> = {
-  [K in keyof TPaths]: TPaths[K] extends readonly [string, 'page' | 'layout']
-    ? K
-    : PathParams<PathTemplateText<TPaths[K]>> extends never
-      ? K
-      : never
-}[keyof TPaths]
-type ScopedPathReference<TPaths extends Record<string, PathTemplate>> = PathReference<
-  ScopedPathKeys<TPaths> & string
->
-type PathOperation<TPaths extends Record<string, PathTemplate>> =
-  | PathReference<keyof TPaths & string>
+type TagLeaves<TTags extends TagDeclarations> = [keyof TTags] extends [never]
+  ? TagReference
+  : RecursiveLeaves<BuiltTags<TTags>>
+type PathLeaves<TPaths extends PathDeclarations> = [keyof TPaths] extends [never]
+  ? PathReference
+  : RecursiveLeaves<BuiltPaths<TPaths>>
+type TagRuleEntry<TTags extends TagDeclarations> =
+  | TagLeaves<TTags>
   | string
-  | readonly [ScopedPathReference<TPaths> | string, 'page' | 'layout']
-type RuleOperation<
-  TTags extends Record<string, TagTemplate>,
-  TPaths extends Record<string, PathTemplate>,
-> = TagOperation<TTags> | PathOperation<TPaths>
+  | readonly [CacheProfile, NonEmpty<TagLeaves<TTags>>]
+type PathRuleEntry<TPaths extends PathDeclarations> = PathLeaves<TPaths> | string
+type RuleOperation<TTags extends TagDeclarations, TPaths extends PathDeclarations> =
+  | TagRuleEntry<TTags>
+  | PathRuleEntry<TPaths>
 
-export type RevalidationRuleResult<
-  TTags extends Record<string, TagTemplate>,
-  TPaths extends Record<string, PathTemplate>,
+type RuleDescriptorWithTags<TTags extends TagDeclarations, TPaths extends PathDeclarations> = {
+  tags: NonEmpty<TagRuleEntry<TTags>>
+  paths?: readonly PathRuleEntry<TPaths>[]
+}
+type RuleDescriptorWithPaths<TTags extends TagDeclarations, TPaths extends PathDeclarations> = {
+  tags?: readonly TagRuleEntry<TTags>[]
+  paths: NonEmpty<PathRuleEntry<TPaths>>
+}
+export type CacheRuleDescriptor<
+  TTags extends TagDeclarations = Record<never, never>,
+  TPaths extends PathDeclarations = Record<never, never>,
+> = RuleDescriptorWithTags<TTags, TPaths> | RuleDescriptorWithPaths<TTags, TPaths>
+export type MarkedCacheRuleDescriptor<
+  TTags extends TagDeclarations = Record<never, never>,
+  TPaths extends PathDeclarations = Record<never, never>,
+> = CacheRuleDescriptor<TTags, TPaths> & {
+  readonly [RULE_DESCRIPTOR]: true
+}
+
+export type CacheInvalidationRuleResult<
+  TTags extends TagDeclarations,
+  TPaths extends PathDeclarations,
   TLayer extends string = string,
 > = {
-  tags?: readonly TagOperation<TTags>[]
-  paths?: readonly PathOperation<TPaths>[]
-  profile?: CacheProfile
+  tags?: readonly TagRuleEntry<TTags>[]
+  paths?: readonly PathRuleEntry<TPaths>[]
   operations?: readonly { layer: TLayer; value: unknown }[]
 }
 
-export type RevalidationRuleContext<
+export type CacheInvalidationRuleContext<
   TData,
-  TTags extends Record<string, TagTemplate>,
-  TPaths extends Record<string, PathTemplate>,
+  TTags extends TagDeclarations,
+  TPaths extends PathDeclarations,
 > = {
   event: CloudEvent<TData>
   data: TData
   tags: BuiltTags<TTags>
   paths: BuiltPaths<TPaths>
 }
-export type RevalidationExecutor<TData = unknown, TValue = unknown> = (
-  context: RevalidationExecutionContext<TData, TValue>,
+
+export type CacheInvalidationExecutor<TData = unknown, TValue = unknown> = (
+  context: CacheInvalidationExecutionContext<TData, TValue>,
 ) => void | Promise<void>
-export type ExecutorMap<TData = unknown> = Record<string, RevalidationExecutor<TData>>
-export type RevalidationExecutionContext<TData = unknown, TValue = unknown> = {
+export type ExecutorMap<TData = unknown> = Record<string, CacheInvalidationExecutor<TData>>
+export type CacheInvalidationExecutionContext<TData = unknown, TValue = unknown> = {
   event: CloudEvent<TData>
   data: TData
   value: TValue
@@ -81,78 +91,37 @@ export type RevalidationExecutionContext<TData = unknown, TValue = unknown> = {
 
 type Resolver<
   TData,
-  TTags extends Record<string, TagTemplate>,
-  TPaths extends Record<string, PathTemplate>,
+  TTags extends TagDeclarations,
+  TPaths extends PathDeclarations,
   TLayer extends string,
 > = (
-  context: RevalidationRuleContext<TData, TTags, TPaths>,
-) => RevalidationRuleResult<TTags, TPaths, TLayer> | null | undefined
-type BoundResolver<
-  TType extends string,
-  TData,
-  TTags extends Record<string, TagTemplate>,
-  TPaths extends Record<string, PathTemplate>,
+  context: CacheInvalidationRuleContext<TData, TTags, TPaths>,
+) => CacheInvalidationRuleResult<TTags, TPaths, TLayer> | null | undefined
+
+type SchemaData<TSchemas extends SchemaMap> = keyof TSchemas extends never
+  ? unknown
+  : SchemaOutput<TSchemas[keyof TSchemas]>
+type BoundRuleNode<
+  TSchemas extends SchemaMap,
+  TTags extends TagDeclarations,
+  TPaths extends PathDeclarations,
   TLayer extends string,
-> = Resolver<TData, TTags, TPaths, TLayer> & { readonly [RULE_EVENT_TYPE]: TType }
-type DeclarativeRule<
-  TTags extends Record<string, TagTemplate>,
-  TPaths extends Record<string, PathTemplate>,
+> = Resolver<SchemaData<TSchemas>, TTags, TPaths, TLayer> & {
+  readonly [RULE_EVENT_TYPE]: string
+}
+type RuleNode<
+  TSchemas extends SchemaMap,
+  TTags extends TagDeclarations,
+  TPaths extends PathDeclarations,
+  TLayer extends string,
 > =
   | readonly RuleOperation<TTags, TPaths>[]
-  | {
-      tags?: readonly TagOperation<TTags>[]
-      paths?: readonly PathOperation<TPaths>[]
-      profile?: CacheProfile
-    }
-type RuleValue<
-  TData,
-  TTags extends Record<string, TagTemplate>,
-  TPaths extends Record<string, PathTemplate>,
-  TLayer extends string,
-> = DeclarativeRule<TTags, TPaths> | Resolver<TData, TTags, TPaths, TLayer>
+  | MarkedCacheRuleDescriptor<TTags, TPaths>
+  | Resolver<SchemaData<TSchemas>, TTags, TPaths, TLayer>
+  | BoundRuleNode<TSchemas, TTags, TPaths, TLayer>
+  | { readonly [key: string]: RuleNode<TSchemas, TTags, TPaths, TLayer> }
 
-type TypedRuleMap<
-  TSchemas extends SchemaMap,
-  TTags extends Record<string, TagTemplate>,
-  TPaths extends Record<string, PathTemplate>,
-  TLayer extends string,
-> = Record<string, unknown> & {
-  [TType in keyof TSchemas & string]?: RuleValue<
-    SchemaOutput<TSchemas[TType]>,
-    TTags,
-    TPaths,
-    TLayer
-  >
-}
-
-export type DefineCacheInput<
-  TTags extends Record<string, TagTemplate> = Record<never, never>,
-  TPaths extends Record<string, PathTemplate> = Record<never, never>,
-  TSchemas extends SchemaMap = Record<never, never>,
-  TExecutors extends ExecutorMap = ExecutorMap,
-> = {
-  schemas?: TSchemas
-  tags?: TTags
-  paths?: TPaths
-  profile?: CacheProfile
-  rules: (helpers: {
-    tags: BuiltTags<TTags>
-    paths: BuiltPaths<TPaths>
-    on: <TType extends keyof TSchemas & string>(
-      type: TType,
-      resolve: Resolver<SchemaOutput<TSchemas[TType]>, TTags, TPaths, keyof TExecutors & string>,
-    ) => BoundResolver<
-      TType,
-      SchemaOutput<TSchemas[TType]>,
-      TTags,
-      TPaths,
-      keyof TExecutors & string
-    >
-  }) => TypedRuleMap<TSchemas, TTags, TPaths, keyof TExecutors & string>
-  execute?: TExecutors
-}
-
-export type RevalidationHandlerOptions = {
+export type CacheInvalidationHandlerOptions = {
   allowedSources?: readonly string[]
   maxBodyBytes?: number
   bodyTimeoutMs?: number
@@ -162,9 +131,35 @@ export type RevalidationHandlerOptions = {
   logger?: Logger
 }
 
+export type DefineCacheInput<
+  TTags extends TagDeclarations = Record<never, never>,
+  TPaths extends PathDeclarations = Record<never, never>,
+  TSchemas extends SchemaMap = Record<never, never>,
+  TExecutors extends ExecutorMap = ExecutorMap,
+> = {
+  config?: {
+    tags?: { profile?: CacheProfile }
+  }
+  tags?: TTags
+  paths?: TPaths
+  schemas?: TSchemas
+  rules: (helpers: {
+    tags: BuiltTags<TTags>
+    paths: BuiltPaths<TPaths>
+    rule: (
+      descriptor: CacheRuleDescriptor<TTags, TPaths>,
+    ) => MarkedCacheRuleDescriptor<TTags, TPaths>
+    on: <TType extends keyof TSchemas & string>(
+      type: TType,
+      resolve: Resolver<SchemaOutput<TSchemas[TType]>, TTags, TPaths, keyof TExecutors & string>,
+    ) => BoundRuleNode<TSchemas, TTags, TPaths, keyof TExecutors & string>
+  }) => RuleNode<TSchemas, TTags, TPaths, keyof TExecutors & string>
+  execute?: TExecutors
+}
+
 export type CacheDefinition<
-  TTags extends Record<string, TagTemplate>,
-  TPaths extends Record<string, PathTemplate>,
+  TTags extends TagDeclarations,
+  TPaths extends PathDeclarations,
   TSchemas extends SchemaMap,
   TExecutors extends ExecutorMap,
 > = {
@@ -175,7 +170,11 @@ export type CacheDefinition<
     rules: Readonly<Record<string, unknown>>
     profile?: CacheProfile
     execute?: TExecutors
+    tagReferences: Readonly<Record<string, (...args: never[]) => string>>
+    pathReferences: Readonly<Record<string, (...args: never[]) => string>>
   }
 }
 
-export const CACHE_DEFINITION: unique symbol = Symbol.for('@klnap/revalidation/cacheDefinition')
+export const CACHE_DEFINITION: unique symbol = Symbol.for(
+  '@klnap/cache-invalidation/cacheDefinition',
+)

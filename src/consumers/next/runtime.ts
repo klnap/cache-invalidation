@@ -28,11 +28,11 @@ import { getTagTemplateMeta, type TemplateMetaCarrier } from './compile-tag-temp
 import {
   CACHE_DEFINITION,
   type CacheDefinition,
+  type CacheInvalidationHandlerOptions,
+  type CacheInvalidationRuleContext,
+  type CacheInvalidationRuleResult,
   type CacheProfile,
   type ExecutorMap,
-  type RevalidationHandlerOptions,
-  type RevalidationRuleContext,
-  type RevalidationRuleResult,
   type SchemaMap,
 } from './consumer-types.js'
 import {
@@ -45,6 +45,7 @@ import {
   type TagTemplate,
 } from './host-types.js'
 import { assertPathValue, assertTagValue, pathValueProblem } from './param-values.js'
+import { isCacheProfile } from './profile.js'
 
 type Data = Record<string, unknown>
 type CacheOp =
@@ -61,20 +62,22 @@ type Plan = { event: CloudEvent; data: unknown; custom: CustomOp[]; cache: Cache
 class SourceAuthorizationError extends Error {}
 type RuleValue =
   | readonly unknown[]
-  | { tags?: readonly unknown[]; paths?: readonly unknown[]; profile?: CacheProfile }
+  | { tags?: readonly unknown[]; paths?: readonly unknown[]; operations?: readonly unknown[] }
   | ((
-      context: RevalidationRuleContext<
+      context: CacheInvalidationRuleContext<
         unknown,
         Record<string, TagTemplate>,
         Record<string, PathTemplate>
       >,
     ) =>
-      | RevalidationRuleResult<Record<string, TagTemplate>, Record<string, PathTemplate>>
+      | CacheInvalidationRuleResult<Record<string, TagTemplate>, Record<string, PathTemplate>>
       | null
       | undefined)
 type RuntimeConfig = {
-  tags: Record<string, (...args: never[]) => string>
-  paths: Record<string, (...args: never[]) => string>
+  tags: Readonly<Record<string, (...args: never[]) => string>>
+  paths: Readonly<Record<string, (...args: never[]) => string>>
+  tagHelpers: unknown
+  pathHelpers: unknown
   schemas: SchemaMap
   rules: Readonly<Record<string, RuleValue>>
   profile?: CacheProfile
@@ -90,14 +93,6 @@ const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value)
 const asList = <T>(value: T | readonly T[] | undefined): readonly T[] =>
   value === undefined ? [] : Array.isArray(value) ? value : [value as T]
-const isProfile = (value: unknown): value is CacheProfile =>
-  typeof value === 'string'
-    ? value.length > 0
-    : isRecord(value) &&
-      Object.keys(value).every((key) => key === 'expire') &&
-      (value.expire === undefined ||
-        (typeof value.expire === 'number' && !Number.isNaN(value.expire) && value.expire >= 0))
-
 const readRawBody = async (
   request: Request,
   maxBytes: number,
@@ -205,24 +200,42 @@ const resolveReference = (
   return { value }
 }
 
-const normalizeRule = (
-  action: unknown,
-): { tags: unknown[]; paths: unknown[]; profile?: CacheProfile } => {
+type NormalizedRule = {
+  tags: Array<{ reference: unknown; profile?: CacheProfile }>
+  paths: unknown[]
+  operations: readonly unknown[]
+}
+
+const normalizeRule = (action: unknown): NormalizedRule => {
   if (Array.isArray(action)) {
-    const tags: unknown[] = []
+    const tags: NormalizedRule['tags'] = []
     const paths: unknown[] = []
     for (const item of action) {
-      const reference = Array.isArray(item) ? item[0] : item
-      if (typeof reference === 'function' && PATH_SYMBOL in reference) paths.push(item)
-      else tags.push(item)
+      if (Array.isArray(item) && item.length === 2 && Array.isArray(item[1])) {
+        if (!isCacheProfile(item[0]) || item[1].length === 0)
+          throw new CacheSchemaError('Invalid Next.js tag profile group')
+        for (const reference of item[1]) tags.push({ reference, profile: item[0] })
+      } else if (typeof item === 'function' && PATH_SYMBOL in item) paths.push(item)
+      else tags.push({ reference: item })
     }
-    return { tags, paths }
+    return { tags, paths, operations: [] }
   }
-  if (!isRecord(action)) throw new CacheSchemaError('Invalid revalidation rule')
+  if (!isRecord(action)) throw new CacheSchemaError('Invalid cache invalidation rule')
+  for (const key of Object.keys(action))
+    if (key !== 'tags' && key !== 'paths' && key !== 'operations')
+      throw new CacheSchemaError(`Unsupported cache rule property "${key}"`)
+  const tags: NormalizedRule['tags'] = []
+  for (const item of asList(action.tags as readonly unknown[] | undefined)) {
+    if (Array.isArray(item) && item.length === 2 && Array.isArray(item[1])) {
+      if (!isCacheProfile(item[0]) || item[1].length === 0)
+        throw new CacheSchemaError('Invalid Next.js tag profile group')
+      for (const reference of item[1]) tags.push({ reference, profile: item[0] })
+    } else tags.push({ reference: item })
+  }
   return {
-    tags: asList(action.tags as readonly unknown[] | undefined) as unknown[],
+    tags,
     paths: asList(action.paths as readonly unknown[] | undefined) as unknown[],
-    ...(action.profile === undefined ? {} : { profile: action.profile as CacheProfile }),
+    operations: asList(action.operations as readonly unknown[] | undefined),
   }
 }
 
@@ -237,11 +250,9 @@ const renderOperations = (
   const ops: CacheOp[] = []
   const custom: CustomOp[] = []
   const normalized = normalizeRule(result)
-  const effectiveProfile = normalized.profile ?? config.profile ?? { expire: 0 }
-  if (!isProfile(effectiveProfile)) throw new CacheSchemaError('Invalid Next.js cache profile')
-  for (const operation of asList(
-    isRecord(result) ? (result.operations as readonly unknown[] | undefined) : undefined,
-  )) {
+  const defaultProfile = config.profile ?? { expire: 0 }
+  if (!isCacheProfile(defaultProfile)) throw new CacheSchemaError('Invalid Next.js cache profile')
+  for (const operation of normalized.operations) {
     if (
       !isRecord(operation) ||
       typeof operation.layer !== 'string' ||
@@ -252,10 +263,9 @@ const renderOperations = (
     custom.push({ layer: operation.layer, value: operation.value })
   }
   for (const item of normalized.tags) {
-    const raw = Array.isArray(item) ? item[0] : item
-    const profile = Array.isArray(item) ? item[1] : undefined
-    const chosen = profile ?? effectiveProfile
-    if (!isProfile(chosen)) throw new CacheSchemaError('Invalid Next.js cache profile')
+    const raw = item.reference
+    const chosen = item.profile ?? defaultProfile
+    if (!isCacheProfile(chosen)) throw new CacheSchemaError('Invalid Next.js cache profile')
     let value: string
     if (typeof raw === 'function' && TAG_SYMBOL in raw) {
       const meta = getTagTemplateMeta(raw as TemplateMetaCarrier)
@@ -341,12 +351,12 @@ const planEvent = async (
   const makeContext = <T>(data: T) => ({
     event: event as CloudEvent<T>,
     data,
-    tags: config.tags as RevalidationRuleContext<
+    tags: config.tagHelpers as CacheInvalidationRuleContext<
       T,
       Record<string, TagTemplate>,
       Record<string, PathTemplate>
     >['tags'],
-    paths: config.paths as RevalidationRuleContext<
+    paths: config.pathHelpers as CacheInvalidationRuleContext<
       T,
       Record<string, TagTemplate>,
       Record<string, PathTemplate>
@@ -358,14 +368,13 @@ const planEvent = async (
       const result = action(makeContext(data) as never)
       if (result) {
         const rendered = renderOperations(
-          result as RevalidationRuleResult<
+          result as CacheInvalidationRuleResult<
             Record<string, TagTemplate>,
             Record<string, PathTemplate>
           >,
           data,
           config,
           max,
-          false,
         )
         plans.push({ event, data, ...rendered })
       }
@@ -377,13 +386,15 @@ const planEvent = async (
       const primaryData = snapshots(change)
       if (!primaryData.length) {
         const onlyStatic = {
-          tags: direct.tags.filter(
-            (item) => typeof (Array.isArray(item) ? item[0] : item) !== 'function',
-          ),
+          tags: direct.tags
+            .filter((item) => typeof item.reference !== 'function')
+            .map((item) =>
+              item.profile === undefined ? item.reference : [item.profile, [item.reference]],
+            ),
           paths: direct.paths.filter(
             (item) => typeof (Array.isArray(item) ? item[0] : item) !== 'function',
           ),
-          profile: direct.profile,
+          operations: direct.operations,
         }
         if (onlyStatic.tags.length || onlyStatic.paths.length)
           plans.push({
@@ -436,23 +447,25 @@ const publicError = (status: number): string => {
   return 'Invalid request'
 }
 
-export const createRevalidationPostHandler = <
-  TTags extends Record<string, TagTemplate>,
-  TPaths extends Record<string, PathTemplate>,
+export const createCacheInvalidationPostHandler = <
+  TTags extends import('./host-types.js').TagDeclarations,
+  TPaths extends import('./host-types.js').PathDeclarations,
   TSchemas extends SchemaMap,
   TExecutors extends ExecutorMap,
 >(
   input: {
     config: CacheDefinition<TTags, TPaths, TSchemas, TExecutors>
     secret: string
-  } & RevalidationHandlerOptions,
+  } & CacheInvalidationHandlerOptions,
 ): ((request: Request) => Promise<Response>) => {
   if (typeof input.secret !== 'string' || input.secret.length === 0)
     throw new CacheConfigurationError('A non-empty webhook secret is required')
   const state = input.config[CACHE_DEFINITION]
   const config: RuntimeConfig = {
-    tags: input.config.tags as never,
-    paths: input.config.paths as never,
+    tags: state.tagReferences,
+    paths: state.pathReferences,
+    tagHelpers: input.config.tags,
+    pathHelpers: input.config.paths,
     schemas: state.schemas,
     rules: state.rules as never,
     profile: state.profile,
