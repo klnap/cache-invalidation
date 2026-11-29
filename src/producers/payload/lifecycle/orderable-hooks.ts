@@ -11,7 +11,7 @@ type OrderableRequest = { context?: Record<string, unknown> }
  * Structurally compatible with `@klnap/payload-orderable` hooks. Neither package imports the other;
  * the host passes this object to `orderable({ hooks })`.
  */
-export type RevalidationOrderableHooks = {
+export type CacheInvalidationOrderableHooks = {
   beforeWrite: (req: OrderableRequest, batch: { orderScope: 'global' | 'locale' }) => void
   onCommitted: (event: unknown, req: OrderableRequest) => Promise<void>
   onRolledBack: (error: unknown, req: OrderableRequest) => void
@@ -22,7 +22,7 @@ export type RevalidationOrderableHooks = {
  * revalidation request after commit. A reorder is recorded as order-only, and a global reorder
  * revalidates every locale. Rolled-back reorders are discarded.
  */
-export const revalidationOrderableHooks = (): RevalidationOrderableHooks => {
+export const cacheInvalidationOrderableHooks = (): CacheInvalidationOrderableHooks => {
   const deferrals = new WeakMap<object, RevalidationDeferral>()
   return {
     beforeWrite: (req, { orderScope }) => {

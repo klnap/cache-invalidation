@@ -1,6 +1,9 @@
 import type { Field, SanitizedConfig } from 'payload'
 
-import { type PayloadRevalidationOptions, readRevalidationCustom } from '../revalidation-custom.js'
+import {
+  type PayloadCacheInvalidationOptions,
+  readCacheInvalidationCustom,
+} from '../revalidation-custom.js'
 
 export type CollectionMediaRef = {
   type: 'collection'
@@ -90,13 +93,13 @@ const collectMediaFields = (
 const configCache = new WeakMap<object, Map<string, MediaReference[]>>()
 
 export type MediaReferenceOptions = {
-  collections?: Readonly<Record<string, true | PayloadRevalidationOptions>>
-  globals?: Readonly<Record<string, true | PayloadRevalidationOptions>>
+  collections?: Readonly<Record<string, true | PayloadCacheInvalidationOptions>>
+  globals?: Readonly<Record<string, true | PayloadCacheInvalidationOptions>>
 }
 
 /**
  * Finds the collections and globals that reference `mediaSlug` through upload fields.
- * Only entities that opted in with `custom.revalidation` are included. Derived from the
+ * Only entities that opted in with `custom.cacheInvalidation` are included. Derived from the
  * sanitized Payload config, so no registry has to be maintained by hand.
  */
 export const discoverMediaReferences = (
@@ -117,7 +120,7 @@ export const discoverMediaReferences = (
   const refs: MediaReference[] = []
   for (const collection of config.collections) {
     const centrallyResolved = options.collections?.[collection.slug]
-    const local = readRevalidationCustom(collection.custom)
+    const local = readCacheInvalidationCustom(collection.custom)
     const centrallyDisabled =
       centrallyResolved !== undefined &&
       centrallyResolved !== true &&
@@ -144,7 +147,7 @@ export const discoverMediaReferences = (
   }
   for (const global of config.globals) {
     const centrallyResolved = options.globals?.[global.slug]
-    const local = readRevalidationCustom(global.custom)
+    const local = readCacheInvalidationCustom(global.custom)
     const centrallyDisabled =
       centrallyResolved !== undefined &&
       centrallyResolved !== true &&

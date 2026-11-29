@@ -5,7 +5,7 @@ import type {
   PayloadRequest,
   TypedLocale,
 } from 'payload'
-import type { PayloadRevalidationOptions } from '../revalidation-custom.js'
+import type { PayloadCacheInvalidationOptions } from '../revalidation-custom.js'
 
 import { listLocales, toTypedLocale } from './locale.js'
 import { revalidationLogError } from './log.js'
@@ -19,7 +19,7 @@ export const projectPayloadSnapshot = (
   operation: 'create' | 'update' | 'delete',
   resource: string,
   localized: boolean,
-  projection?: PayloadRevalidationOptions['projection'],
+  projection?: PayloadCacheInvalidationOptions['projection'],
 ): PublicSnapshot => {
   const projected = projection ? projection({ data, locale, operation, resource }) : data
   if (!projected || typeof projected !== 'object' || Array.isArray(projected)) {

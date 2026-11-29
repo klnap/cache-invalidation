@@ -1,31 +1,31 @@
 import type { RevalidationIdentifierField } from './revalidation-custom.js'
 
-const REVALIDATION_CUSTOM_KEY = 'revalidation' as const
+const CACHE_INVALIDATION_CUSTOM_KEY = 'cacheInvalidation' as const
 
-const revalidationEntry = (custom: unknown): Record<string, unknown> | null => {
+const cacheInvalidationEntry = (custom: unknown): Record<string, unknown> | null => {
   if (!custom || typeof custom !== 'object') return null
-  const entry = (custom as Record<string, unknown>)[REVALIDATION_CUSTOM_KEY]
+  const entry = (custom as Record<string, unknown>)[CACHE_INVALIDATION_CUSTOM_KEY]
   if (entry === true) return {}
   if (!entry || typeof entry !== 'object') return null
   return entry as Record<string, unknown>
 }
 
 /**
- * Reads `excludeFields` when explicitly set on `custom.revalidation` (including `[]`).
+ * Reads `excludeFields` when explicitly set on `custom.cacheInvalidation` (including `[]`).
  * Ignores `enabled: false` — used for media dependents without lifecycle hooks.
  */
-export function readRevalidationExcludeFields(custom: unknown): string[] | undefined {
-  const entry = revalidationEntry(custom)
+export function readCacheInvalidationExcludeFields(custom: unknown): string[] | undefined {
+  const entry = cacheInvalidationEntry(custom)
   if (!entry || !Object.hasOwn(entry, 'excludeFields')) return undefined
   const raw = entry.excludeFields
   if (!Array.isArray(raw)) return undefined
   return raw.filter((item): item is string => typeof item === 'string')
 }
 
-export class RevalidationExcludeFieldsError extends Error {
+export class CacheInvalidationExcludeFieldsError extends Error {
   constructor(message: string) {
     super(message)
-    this.name = 'RevalidationExcludeFieldsError'
+    this.name = 'CacheInvalidationExcludeFieldsError'
   }
 }
 
@@ -46,8 +46,8 @@ export const normalizeExcludeFields = (
 
   for (const identifier of options?.identifiers ?? []) {
     if (normalized.includes(identifier)) {
-      throw new RevalidationExcludeFieldsError(
-        `revalidation excludeFields must not include identifier field "${identifier}"`,
+      throw new CacheInvalidationExcludeFieldsError(
+        `cacheInvalidation excludeFields must not include identifier field "${identifier}"`,
       )
     }
   }
@@ -91,7 +91,7 @@ export const resolveExcludeFields = ({
   identifiers,
 }: ResolveExcludeFieldsInput): string[] => {
   if (isMediaDependent) {
-    const mediaExplicit = readRevalidationExcludeFields(mediaSchemaCustom)
+    const mediaExplicit = readCacheInvalidationExcludeFields(mediaSchemaCustom)
     if (mediaExplicit !== undefined) {
       return normalizeExcludeFields(mediaExplicit, { identifiers })
     }
@@ -112,7 +112,7 @@ export const resolveExcludeFields = ({
     return []
   }
 
-  const schemaExplicit = readRevalidationExcludeFields(schemaCustom)
+  const schemaExplicit = readCacheInvalidationExcludeFields(schemaCustom)
   if (schemaExplicit !== undefined) {
     return normalizeExcludeFields(schemaExplicit, { identifiers })
   }

@@ -3,7 +3,7 @@ import type {
   CollectionAfterDeleteHook,
   GlobalAfterChangeHook,
 } from 'payload'
-import type { PayloadRevalidationOptions } from '../revalidation-custom.js'
+import type { PayloadCacheInvalidationOptions } from '../revalidation-custom.js'
 
 export type RevalidationChange = {
   /** Internal marker for the triggering resource, not a serialized field. */
@@ -40,4 +40,4 @@ export type RevalidateArgs =
   | Parameters<CollectionAfterDeleteHook>[0]
   | Parameters<GlobalAfterChangeHook>[0]
 
-export type ResourceRevalidationOptions = true | PayloadRevalidationOptions
+export type ResourceRevalidationOptions = true | PayloadCacheInvalidationOptions

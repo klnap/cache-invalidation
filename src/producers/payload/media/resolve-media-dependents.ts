@@ -24,10 +24,10 @@ type ResolveArgs = {
   operation?: RevalidationChange['operation']
   revalidationOptions?: {
     collections?: Readonly<
-      Record<string, true | import('../revalidation-custom.js').PayloadRevalidationOptions>
+      Record<string, true | import('../revalidation-custom.js').PayloadCacheInvalidationOptions>
     >
     globals?: Readonly<
-      Record<string, true | import('../revalidation-custom.js').PayloadRevalidationOptions>
+      Record<string, true | import('../revalidation-custom.js').PayloadCacheInvalidationOptions>
     >
   }
 }

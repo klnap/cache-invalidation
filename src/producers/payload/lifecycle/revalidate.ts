@@ -7,7 +7,7 @@ import type {
 import type { Dispatcher } from '../../../core/index.js'
 import { resolveExcludeFields } from '../exclude-fields.js'
 import { isLocaleRestoreReq } from '../publish-all/restore-guard.js'
-import type { PayloadRevalidationOptions } from '../revalidation-custom.js'
+import type { PayloadCacheInvalidationOptions } from '../revalidation-custom.js'
 import {
   normalizeCollectionRevalidation,
   normalizeGlobalRevalidation,
@@ -37,8 +37,8 @@ export type RevalidationHookOptions = {
   pluginExcludeFields?: readonly string[]
   pluginCollectionExcludeFields?: Readonly<Record<string, readonly string[]>>
   pluginGlobalExcludeFields?: Readonly<Record<string, readonly string[]>>
-  collections?: Readonly<Record<string, true | PayloadRevalidationOptions>>
-  globals?: Readonly<Record<string, true | PayloadRevalidationOptions>>
+  collections?: Readonly<Record<string, true | PayloadCacheInvalidationOptions>>
+  globals?: Readonly<Record<string, true | PayloadCacheInvalidationOptions>>
 }
 
 const optionsFor = (args: RevalidateArgs, options: RevalidationHookOptions) => {
@@ -70,7 +70,7 @@ const project = (
   args: RevalidateArgs,
   locale: string,
   operation: RevalidationChange['operation'],
-  options: PayloadRevalidationOptions,
+  options: PayloadCacheInvalidationOptions,
 ): PublicSnapshot => {
   return projectPayloadSnapshot(
     data,

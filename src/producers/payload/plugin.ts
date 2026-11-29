@@ -27,7 +27,7 @@ import {
   normalizeCollectionRevalidation,
   normalizeGlobalRevalidation,
   normalizeResourceMap,
-  type PayloadRevalidationOptions,
+  type PayloadCacheInvalidationOptions,
 } from './revalidation-custom.js'
 
 const REVALIDATION_PLUGIN_APPLIED = Symbol('revalidation plugin applied')
@@ -47,9 +47,9 @@ export type MediaPluginConfig =
       excludeFields?: string[]
     }
 
-export type PluginSchemaExcludeConfig = boolean | PayloadRevalidationOptions
+export type PluginSchemaExcludeConfig = boolean | PayloadCacheInvalidationOptions
 
-export type PayloadRevalidationPluginConfig = {
+export type PayloadCacheInvalidationPluginConfig = {
   dispatcher: DispatcherSelection
   /** Stable absolute CloudEvents source URI for this producer. */
   source: string
@@ -61,9 +61,9 @@ export type PayloadRevalidationPluginConfig = {
   enabled?: boolean
   /** Default exclude list when schema and per-slug plugin entries omit `excludeFields`. */
   excludeFields?: string[]
-  /** Per collection slug. Local `custom.revalidation` overrides these options. */
+  /** Per collection slug. Local `custom.cacheInvalidation` overrides these options. */
   collections?: Record<string, PluginSchemaExcludeConfig>
-  /** Per global slug. Local `custom.revalidation` overrides these options. */
+  /** Per global slug. Local `custom.cacheInvalidation` overrides these options. */
   globals?: Record<string, PluginSchemaExcludeConfig>
 }
 
@@ -72,7 +72,9 @@ const resolveDispatcherConfig = (selection: DispatcherConfig): Dispatcher => {
   if ('targets' in selection && selection.targets && typeof selection.targets === 'object') {
     return http(selection)
   }
-  throw new TypeError('revalidation: dispatcher must implement Dispatcher or HTTP config contract')
+  throw new TypeError(
+    'cacheInvalidation: dispatcher must implement Dispatcher or HTTP config contract',
+  )
 }
 
 const resolveDispatcher = (selection: DispatcherSelection): Dispatcher => {
@@ -129,8 +131,8 @@ const resolveMediaPluginConfig = (media?: MediaPluginConfig) => {
 }
 
 const validateRevalidationExcludeFieldsOnConfig = (
-  collections: Readonly<Record<string, true | PayloadRevalidationOptions>>,
-  globals: Readonly<Record<string, true | PayloadRevalidationOptions>>,
+  collections: Readonly<Record<string, true | PayloadCacheInvalidationOptions>>,
+  globals: Readonly<Record<string, true | PayloadCacheInvalidationOptions>>,
   pluginExcludeFields?: readonly string[],
   mediaPluginExcludeFields?: readonly string[],
 ): void => {
@@ -142,17 +144,17 @@ const validateRevalidationExcludeFieldsOnConfig = (
 }
 
 /**
- * Payload plugin: `custom.revalidation` on collections/globals → events → dispatcher.
- * Opt-in via `custom.revalidation` (like draftMode). Fail-open on dispatch.
+ * Payload plugin: `custom.cacheInvalidation` on collections/globals → events → dispatcher.
+ * Opt-in via `custom.cacheInvalidation` (like draftMode). Fail-open on dispatch.
  */
-export function revalidation(config: PayloadRevalidationPluginConfig): Plugin {
+export function cacheInvalidation(config: PayloadCacheInvalidationPluginConfig): Plugin {
   const enabled = config.enabled !== false
   const resolvedDispatcher = resolveDispatcher(config.dispatcher)
   try {
     const source = new URL(config.source)
     if (!source.protocol) throw new Error()
   } catch {
-    throw new TypeError('revalidation: source must be an absolute URI')
+    throw new TypeError('cacheInvalidation: source must be an absolute URI')
   }
   const dispatcher = resolvedDispatcher
   const pluginExcludeFields = config.excludeFields
@@ -172,7 +174,7 @@ export function revalidation(config: PayloadRevalidationPluginConfig): Plugin {
   return (incoming: Config): Config => {
     if (!enabled) return incoming
     if ((incoming as ConfigWithRevalidationMarker)[REVALIDATION_PLUGIN_APPLIED]) {
-      throw new Error('revalidation: plugin is already applied to this Payload config')
+      throw new Error('cacheInvalidation: plugin is already applied to this Payload config')
     }
 
     const mediaSlug = resolveMediaSlug(incoming, mediaCollectionOverride)

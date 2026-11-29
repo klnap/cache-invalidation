@@ -19,7 +19,7 @@ import {
 import {
   normalizeCollectionRevalidation,
   normalizeGlobalRevalidation,
-  type PayloadRevalidationOptions,
+  type PayloadCacheInvalidationOptions,
 } from '../revalidation-custom.js'
 import { resolveMediaAffectedLocales } from './resolve-media-affected-locales.js'
 import {
@@ -32,8 +32,8 @@ type MediaOptions = {
   pluginExcludeFields?: readonly string[]
   pluginCollectionExcludeFields?: Readonly<Record<string, readonly string[]>>
   mediaPluginExcludeFields?: readonly string[]
-  collections?: Readonly<Record<string, true | PayloadRevalidationOptions>>
-  globals?: Readonly<Record<string, true | PayloadRevalidationOptions>>
+  collections?: Readonly<Record<string, true | PayloadCacheInvalidationOptions>>
+  globals?: Readonly<Record<string, true | PayloadCacheInvalidationOptions>>
 }
 
 const errorDetail = (error: unknown): string =>
