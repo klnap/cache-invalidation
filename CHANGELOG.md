@@ -8,6 +8,12 @@ Its first normal feature release is planned as `0.1.0`, after the initial `0.0.0
 
 ## Historical `@klnap/revalidation` releases
 
+## 0.2.0
+
+### Minor Changes
+
+- c09a50c: Harden Payload public-state snapshots and delivery behavior, improve cache operation planning, and make CloudEvents `dataschema` optional and application-owned.
+
 ## 0.1.0
 
 ### Minor Changes
