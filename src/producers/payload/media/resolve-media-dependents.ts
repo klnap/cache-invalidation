@@ -22,6 +22,14 @@ type ResolveArgs = {
   req: PayloadRequest
   locales: string[]
   operation?: RevalidationChange['operation']
+  revalidationOptions?: {
+    collections?: Readonly<
+      Record<string, true | import('../revalidation-custom.js').PayloadCacheInvalidationOptions>
+    >
+    globals?: Readonly<
+      Record<string, true | import('../revalidation-custom.js').PayloadCacheInvalidationOptions>
+    >
+  }
 }
 
 export type MediaDependencyFailure = {
@@ -94,14 +102,14 @@ export const resolveCollectionDependents = async ({
         for (const doc of result.docs) {
           const localeDoc = doc as Record<string, unknown>
           if (!hasLocaleData(localeDoc)) continue
-          if (ref.hasDrafts && operation !== 'delete' && localeDoc._status !== 'published') {
-            continue
-          }
+          const status = localeDoc._status
+          const localeStatus =
+            status && typeof status === 'object'
+              ? (status as Record<string, unknown>)[locale]
+              : status
+          if (ref.hasDrafts && operation !== 'delete' && localeStatus !== 'published') continue
 
-          const collection = payload.collections?.[ref.slug]?.config
-          const identity = collection
-            ? readCollectionIdentity({ collection, locale, doc: localeDoc })
-            : {}
+          const identity = readCollectionIdentity(localeDoc)
           changes.push({
             type: 'collection',
             slug: ref.slug,
@@ -109,7 +117,6 @@ export const resolveCollectionDependents = async ({
             locale,
             doc: localeDoc,
             ...(identity.routeSlug !== undefined ? { routeSlug: identity.routeSlug } : {}),
-            ...(identity.identifiers ? { identifiers: identity.identifiers } : {}),
           })
         }
 
@@ -195,10 +202,11 @@ export const resolveMediaDependentChanges = async ({
   req,
   locales,
   operation = 'update',
+  revalidationOptions,
 }: ResolveArgs): Promise<MediaDependencyResolution> => {
   if (!locales.length) return { complete: true, changes: [], failures: [] }
 
-  const refs = discoverMediaReferences(payload.config, mediaSlug)
+  const refs = discoverMediaReferences(payload.config, mediaSlug, revalidationOptions)
   const settledBatches = await Promise.allSettled(
     refs.map((ref) => {
       if (ref.type === 'collection') {

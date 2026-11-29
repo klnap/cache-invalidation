@@ -1,22 +1,21 @@
 export {
   normalizeExcludeFields,
-  RevalidationExcludeFieldsError,
-  readRevalidationExcludeFields,
+  readCacheInvalidationExcludeFields,
   resolveExcludeFields,
 } from './exclude-fields.js'
 export {
-  type RevalidationOrderableHooks,
-  revalidationOrderableHooks,
+  type CacheInvalidationOrderableHooks,
+  cacheInvalidationOrderableHooks,
 } from './lifecycle/orderable-hooks.js'
 export {
+  cacheInvalidation,
+  type DispatcherConfig,
   type DispatcherSelection,
   type MediaPluginConfig,
-  type PayloadRevalidationPluginConfig,
+  type PayloadCacheInvalidationPluginConfig,
   type PluginSchemaExcludeConfig,
-  revalidation,
 } from './plugin.js'
 export type {
-  PayloadRevalidationCustom,
-  RevalidationIdentifier,
-  RevalidationIdentifierField,
+  PayloadCacheInvalidationCustom,
+  PayloadCacheInvalidationOptions,
 } from './revalidation-custom.js'

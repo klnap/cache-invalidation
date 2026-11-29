@@ -4,17 +4,17 @@ The HTTP dispatcher sends CloudEvents to named destinations. It signs every requ
 Webhooks.
 
 ```ts
-import { http } from '@klnap/revalidation/dispatchers/http'
+import { http } from '@klnap/cache-invalidation/dispatchers/http'
 
 const dispatcher = http({
   targets: {
     website: {
-      url: process.env.REVALIDATION_URL!,
+      url: process.env.CACHE_INVALIDATION_URL!,
       secret: process.env.REVALIDATION_SECRET!,
       filter: { source: 'https://cms.example/payload' },
     },
     preview: {
-      url: process.env.PREVIEW_REVALIDATION_URL!,
+      url: process.env.PREVIEW_CACHE_INVALIDATION_URL!,
       secret: process.env.PREVIEW_REVALIDATION_SECRET!,
     },
   },

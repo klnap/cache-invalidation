@@ -10,15 +10,18 @@ import {
 import {
   CLOUDEVENTS_BATCH_JSON,
   CLOUDEVENTS_JSON,
-  matchesEventSelector,
   type CloudEvent,
   type Dispatcher,
   type DispatchInput,
   type DispatchOutcome,
+  matchesEventSelector,
+  serializeCloudEvent,
+  serializeCloudEventBatch,
   type TargetDispatchResult,
 } from '../../core/index.js'
-import { toTargetList, validateTarget, type TargetConfig } from './targets.js'
-export type { RevalidationTarget, TargetConfig } from './targets.js'
+import { type TargetConfig, toTargetList, validateTarget } from './targets.js'
+
+export type { CacheInvalidationTarget, TargetConfig } from './targets.js'
 export type HttpDispatchInput = DispatchInput & { targets?: readonly string[] }
 export type HttpDispatcher = Omit<Dispatcher, 'dispatch'> & {
   dispatch(input: HttpDispatchInput): Promise<DispatchOutcome>
@@ -183,7 +186,7 @@ const postChunk = async (
   },
 ): Promise<TargetDispatchResult> => {
   const isBatch = events.length !== 1
-  const body = JSON.stringify(isBatch ? events : events[0])
+  const body = isBatch ? serializeCloudEventBatch(events) : serializeCloudEvent(events[0]!)
   const contentType = isBatch ? CLOUDEVENTS_BATCH_JSON : CLOUDEVENTS_JSON
   const deliveryId = `wh_${crypto.randomUUID()}`
   let last: AttemptResult | undefined
@@ -232,7 +235,7 @@ const chunkEvents = (
   let current: CloudEvent[] = []
   let currentEventBytes = 0
   for (const event of events) {
-    const eventBytes = encoder.encode(JSON.stringify(event)).byteLength
+    const eventBytes = encoder.encode(serializeCloudEvent(event)).byteLength
     const singleTooLarge = eventBytes > maxBytes
     if (singleTooLarge) {
       if (current.length) result.push({ events: current, tooLarge: false })

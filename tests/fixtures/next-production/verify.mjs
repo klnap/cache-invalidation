@@ -12,17 +12,13 @@ const send = (key) => {
     specversion: '1.0',
     id: `rev_${key}`,
     source: 'https://cms.example/revalidation',
-    type: 'com.klnap.revalidation.resource.changed.v1',
+    type: 'payload.collection.pages',
     datacontenttype: 'application/json',
+    dataschema: 'urn:klnap:revalidation:resource-change:v1',
     data: {
       operation: 'update',
-      resource: { type: 'payload.collection', name: 'pages' },
-      affected: [
-        {
-          operation: 'update',
-          resource: { type: 'payload.collection', name: 'pages', slug: key },
-        },
-      ],
+      before: null,
+      after: { slug: key },
     },
   })
   const id = `wh_${key}`
@@ -110,7 +106,7 @@ assert.equal((await request(`${base}/api/mutate`, { method: 'POST' })).status, 2
 assert.deepEqual(await get('target'), { value: 'new-target' })
 const partial = await send('partial')
 assert.equal(partial.status, 500)
-assert.deepEqual(await get('target'), { value: 'partial-target' })
+assert.deepEqual(await get('target'), { value: 'new-target' })
 assert.doesNotMatch(await partial.text(), /private index failure/)
 
 console.log('Next production cache smoke passed')

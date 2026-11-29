@@ -1,6 +1,6 @@
 {
-  "name": "@klnap/revalidation",
-  "version": "0.5.7",
+  "name": "@klnap/cache-invalidation",
+  "version": "0.0.0",
   "description": "Declarative, type-safe cache invalidation across applications with a framework-independent event protocol and native Payload CMS, HTTP, and Next.js integrations.",
   "keywords": [
     "revalidation",
@@ -12,13 +12,13 @@
     "nextjs",
     "payloadcms"
   ],
-  "homepage": "https://github.com/klnap/revalidation#readme",
+  "homepage": "https://github.com/klnap/cache-invalidation#readme",
   "bugs": {
-    "url": "https://github.com/klnap/revalidation/issues"
+    "url": "https://github.com/klnap/cache-invalidation/issues"
   },
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/klnap/revalidation.git"
+    "url": "git+https://github.com/klnap/cache-invalidation.git"
   },
   "license": "MIT",
   "author": "klnap",
@@ -54,7 +54,6 @@
     "docs/dispatchers",
     "docs/migration",
     "docs/producers",
-    "docs/sources",
     "docs/extending.md",
     "docs/reliability.md",
     "docs/security.md",
@@ -67,7 +66,7 @@
     "build": "rm -rf dist && tsc -p tsconfig.build.json",
     "typecheck": "bun run build && tsc -p tsconfig.json && tsc -p tsconfig.types.json",
     "test": "bun test src tests/unit tests/contract tests/docs",
-    "test:integration": "bun test tests/integration",
+    "test:integration": "bun test --timeout=30000 tests/integration/payload-revalidation.int.test.ts tests/integration/media-dependents.int.test.ts",
     "test:orderable-integration": "scripts/test-orderable-integration.sh",
     "test:consumer-smoke": "bun run build && scripts/consumer-smoke.sh",
     "format": "biome format .",

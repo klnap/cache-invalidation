@@ -75,13 +75,6 @@ export const revalidationSubject = (args: RevalidateArgs): string => {
   return `${type}:${slug}`
 }
 
-export const collectionDocId = (args: RevalidateArgs): string | number | undefined => {
-  if (!('collection' in args)) return undefined
-  const id = args.doc?.id
-  if (id === undefined || id === null) return undefined
-  return id as string | number
-}
-
 export type FormatLogDetailInput = {
   locales?: string[]
   docId?: string | number
@@ -103,17 +96,6 @@ export const formatLogDetail = ({
   }
   if (reason) parts.push(reason)
   return parts.join(SEP)
-}
-
-export const uniqueLocalesFromChanges = (locales: string[]): string[] => {
-  const seen = new Set<string>()
-  const out: string[] = []
-  for (const locale of locales) {
-    if (seen.has(locale)) continue
-    seen.add(locale)
-    out.push(locale)
-  }
-  return out
 }
 
 export const logRevalidateDispatch = (

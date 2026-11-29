@@ -13,16 +13,20 @@ export {
   resolveChangedLocales,
   toTypedLocale,
 } from './locale.js'
-export { hasLocalizedDraftStatus, isLocalePublished } from './locale-published.js'
 export {
   logRevalidateDispatch,
   mediaSubject,
   revalidationLog,
   revalidationLogError,
-  uniqueLocalesFromChanges,
 } from './log.js'
 export { MEDIA_LOCALIZED_KEYS, mediaSharedFieldsEqual } from './media-equality.js'
 export { getOperation } from './operation.js'
+export {
+  clearPublicBefore,
+  projectPayloadSnapshot,
+  readPublishedRepresentation,
+  takePublicBefore,
+} from './public-snapshots.js'
 export {
   shouldSkipDraftRevalidation,
   shouldSkipUnchangedLocale,

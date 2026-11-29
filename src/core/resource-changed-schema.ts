@@ -1,26 +1,38 @@
 import type { StandardSchemaV1 } from '@standard-schema/spec'
 import * as v from 'valibot'
 
-export const resourceChangedEventType = 'com.klnap.revalidation.resource.changed.v1'
+export const resourceChangeV1DataSchemaUri = 'urn:klnap:revalidation:resource-change:v1' as const
 
-const resourceSchema = v.object({
-  type: v.string(),
-  name: v.optional(v.string()),
-  id: v.optional(v.string()),
-  locale: v.optional(v.string()),
-  slug: v.optional(v.string()),
-  identifiers: v.optional(v.record(v.string(), v.string())),
-})
+export type ResourceChangeV1<T = Record<string, unknown>> = {
+  operation: string
+  before: T | null
+  after: T | null
+  affected?: Array<{
+    type: string
+    data: Record<string, unknown>
+  }>
+}
 
-export const resourceChangedSchema = v.object({
-  operation: v.picklist(['create', 'update', 'delete']),
-  resource: resourceSchema,
-  affected: v.array(
-    v.object({
-      operation: v.picklist(['create', 'update', 'delete']),
-      resource: resourceSchema,
-    }),
+const resourceSnapshotSchema = v.record(v.string(), v.unknown())
+
+export const resourceChangeV1DataSchema = v.pipe(
+  v.object({
+    operation: v.pipe(v.string(), v.minLength(1)),
+    before: v.nullable(resourceSnapshotSchema),
+    after: v.nullable(resourceSnapshotSchema),
+    affected: v.optional(
+      v.array(
+        v.object({
+          type: v.pipe(v.string(), v.minLength(1)),
+          data: v.record(v.string(), v.unknown()),
+        }),
+      ),
+    ),
+  }),
+  v.check(
+    (value) => value.before !== null || value.after !== null,
+    'Resource Change V1 must include a before or after snapshot',
   ),
-}) satisfies StandardSchemaV1
+) satisfies StandardSchemaV1<unknown, ResourceChangeV1>
 
-export type ResourceChangedData = v.InferOutput<typeof resourceChangedSchema>
+export type ResourceChangeV1Data = v.InferOutput<typeof resourceChangeV1DataSchema>

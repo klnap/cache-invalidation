@@ -12,10 +12,12 @@ export type RevalidationChange = {
   operation: 'create' | 'update' | 'delete'
   locale: string
   doc: Record<string, unknown>
-  /** Route segment for cache tag templates (`[slug]`), from identifier path when configured. */
+  /** Safe, public snapshots. Undefined only for internal orderable helper records. */
+  before?: Record<string, unknown> | null
+  after?: Record<string, unknown> | null
+  affected?: Array<{ type: string; data: Record<string, unknown> }>
+  /** Public route slug used to compare orderable neighbors. */
   routeSlug?: string
-  /** Every configured identifier value in this locale, keyed by field path (absent when none configured). */
-  identifiers?: Record<string, string>
   /**
    * The same document in this locale before the save: its order key and whether it was published.
    * Present for updates where the previous version is known; enables an exact neighbour diff.

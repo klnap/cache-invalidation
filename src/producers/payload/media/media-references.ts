@@ -1,6 +1,9 @@
 import type { Field, SanitizedConfig } from 'payload'
 
-import { readRevalidationCustom } from '../revalidation-custom.js'
+import {
+  type PayloadCacheInvalidationOptions,
+  readCacheInvalidationCustom,
+} from '../revalidation-custom.js'
 
 export type CollectionMediaRef = {
   type: 'collection'
@@ -89,21 +92,48 @@ const collectMediaFields = (
 
 const configCache = new WeakMap<object, Map<string, MediaReference[]>>()
 
+export type MediaReferenceOptions = {
+  collections?: Readonly<Record<string, true | PayloadCacheInvalidationOptions>>
+  globals?: Readonly<Record<string, true | PayloadCacheInvalidationOptions>>
+}
+
 /**
  * Finds the collections and globals that reference `mediaSlug` through upload fields.
- * Only entities that opted in with `custom.revalidation` are included. Derived from the
+ * Only entities that opted in with `custom.cacheInvalidation` are included. Derived from the
  * sanitized Payload config, so no registry has to be maintained by hand.
  */
 export const discoverMediaReferences = (
   config: Pick<SanitizedConfig, 'collections' | 'globals'>,
   mediaSlug: string,
+  options: MediaReferenceOptions = {},
 ): MediaReference[] => {
-  const cached = configCache.get(config)?.get(mediaSlug)
+  const enabledCollections = Object.keys(options.collections ?? {})
+    .sort()
+    .join(',')
+  const enabledGlobals = Object.keys(options.globals ?? {})
+    .sort()
+    .join(',')
+  const cacheKey = `${mediaSlug}\u0000${enabledCollections}\u0000${enabledGlobals}`
+  const cached = configCache.get(config)?.get(cacheKey)
   if (cached) return cached
 
   const refs: MediaReference[] = []
   for (const collection of config.collections) {
-    if (collection.slug === mediaSlug || !readRevalidationCustom(collection.custom)) continue
+    const centrallyResolved = options.collections?.[collection.slug]
+    const local = readCacheInvalidationCustom(collection.custom)
+    const centrallyDisabled =
+      centrallyResolved !== undefined &&
+      centrallyResolved !== true &&
+      centrallyResolved.enabled === false
+    const localDisabled =
+      local === false || (local !== undefined && local !== true && local.enabled === false)
+    if (
+      collection.slug === mediaSlug ||
+      (centrallyResolved === undefined && !local) ||
+      centrallyDisabled ||
+      localDisabled
+    )
+      continue
     const hasDrafts = Boolean(collection.versions?.drafts)
     for (const hit of collectMediaFields(collection.fields, mediaSlug)) {
       refs.push({
@@ -116,7 +146,15 @@ export const discoverMediaReferences = (
     }
   }
   for (const global of config.globals) {
-    if (!readRevalidationCustom(global.custom)) continue
+    const centrallyResolved = options.globals?.[global.slug]
+    const local = readCacheInvalidationCustom(global.custom)
+    const centrallyDisabled =
+      centrallyResolved !== undefined &&
+      centrallyResolved !== true &&
+      centrallyResolved.enabled === false
+    const localDisabled =
+      local === false || (local !== undefined && local !== true && local.enabled === false)
+    if ((centrallyResolved === undefined && !local) || centrallyDisabled || localDisabled) continue
     // Values inside arrays cannot be addressed by a plain path, so globals skip them.
     for (const hit of collectMediaFields(global.fields, mediaSlug)) {
       if (hit.throughArray || hit.hasMany) continue
@@ -125,7 +163,7 @@ export const discoverMediaReferences = (
   }
 
   const perConfig = configCache.get(config) ?? new Map<string, MediaReference[]>()
-  perConfig.set(mediaSlug, refs)
+  perConfig.set(cacheKey, refs)
   configCache.set(config, perConfig)
   return refs
 }

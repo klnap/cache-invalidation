@@ -1,150 +1,117 @@
-import type { CloudEvent, DispatchOutcome, Dispatcher } from '@klnap/revalidation'
-import { defineRevalidation, type CacheProfile } from '@klnap/revalidation/consumers/next'
-import { resourceChangedEventType } from '@klnap/revalidation'
-import { http } from '@klnap/revalidation/dispatchers/http'
+import type { CloudEvent, DispatchOutcome, Dispatcher } from '@klnap/cache-invalidation'
+import { http } from '@klnap/cache-invalidation/dispatchers/http'
+import {
+  cacheInvalidationHandler,
+  defineCache,
+  type CacheProfile,
+} from '@klnap/cache-invalidation/consumers/next'
 import * as v from 'valibot'
 
 const cacheProfile: CacheProfile = { expire: 0 }
+const inventorySchema = v.object({ productId: v.string(), revision: v.number() })
+const inventoryDeletedSchema = v.object({ productId: v.string() })
 
-const consumer = defineRevalidation({
-  secret: 'whsec_c2VjcmV0',
-  tags: { article: '[locale]:article:[slug]' },
-  paths: { article: '/[locale]/articles/[slug]' },
-  profile: 'max',
-  rules: ({ tags, on }) => [
-    on(
-      {
-        type: resourceChangedEventType,
-        affected: { type: 'payload.collection', name: 'articles' },
-      },
-      ({ data, affected }) => {
-        const operation: 'create' | 'update' | 'delete' = data.operation
-        void operation
-        return {
-          tags: affected.flatMap(({ resource }) =>
-            resource.locale && resource.slug
-              ? [[tags.article({ locale: resource.locale, slug: resource.slug }), 'max'] as const]
-              : [],
-          ),
-          paths: affected.flatMap(({ resource }) =>
-            resource.locale && resource.slug
-              ? [[`/${resource.locale}/articles/[slug]`, 'page'] as const]
-              : [],
-          ),
-        }
-      },
-    ),
-  ],
-})
-
-defineRevalidation({
-  secret: 'whsec_c2VjcmV0',
-  tags: { article: '[slug]', articleList: 'articles' },
-  paths: { article: '/articles/[slug]', listing: '/articles' },
-  rules: ({ tags, paths }) => ({
-    'payload.collection.articles': {
-      tags: [tags.article, [tags.articleList, { expire: 0 }]],
-      paths: [paths.article, [paths.listing, 'page']],
+export const cache = defineCache({
+  config: {
+    tags: { profile: 'max' },
+  },
+  schemas: {
+    'com.example.inventory.updated': inventorySchema,
+    'com.example.inventory.deleted': inventoryDeletedSchema,
+  },
+  tags: {
+    articles: {
+      list: 'articles:[locale]',
+      detail: 'article:[id]',
+      route: 'article-route:[locale]:[slug]',
     },
-  }),
-})
-
-defineRevalidation({
-  secret: 'whsec_c2VjcmV0',
-  paths: { article: '/articles/[slug]' },
-  rules: ({ paths }) => ({
-    'payload.collection.articles': {
-      // @ts-expect-error Scoped typed paths must remain literal route patterns.
-      paths: [[paths.article, 'page']],
+    commerce: {
+      products: {
+        detail: 'product:[id]',
+      },
     },
-  }),
-})
-
-consumer.tags.article({ locale: 'en', slug: 'guide' })
-// @ts-expect-error Template parameters are required.
-consumer.tags.article({ locale: 'en' })
-consumer.paths.article({ locale: 'en', slug: 'guide' })
-
-defineRevalidation({
-  secret: 'whsec_c2VjcmV0',
-  tags: { article: '[slug]' },
-  rules: ({ tags, on }) => [
-    on(
-      {
-        type: resourceChangedEventType,
-        affected: { type: 'payload.collection', name: 'articles' },
-      },
-      ({ affected }) => ({
-        operations: affected.map(({ resource }) => ({
-          layer: 'search',
-          value: resource.id,
-        })),
-        tags: affected.flatMap(({ resource }) =>
-          resource.slug ? [tags.article({ slug: resource.slug })] : [],
-        ),
-      }),
-    ),
-    on(
-      {
-        type: resourceChangedEventType,
-        affected: { type: 'payload.collection', name: 'articles' },
-      },
-      ({ data }) => ({
-        operations: [{ layer: 'search', value: data.resource.id }],
-      }),
-    ),
-  ],
-  execute: {
-    search: async ({ value, signal, data }) => {
-      const operation: 'create' | 'update' | 'delete' = data.operation
-      void value
-      void operation
-      signal.throwIfAborted()
+    staticTag: 'static',
+  },
+  paths: {
+    articles: {
+      detail: '/[locale]/articles/[slug]',
+      all: ['/[locale]/articles/[slug]', 'page'],
     },
   },
+  rules: ({ tags, paths, rule, on }) => ({
+    payload: {
+      content: {
+        'payload.collection.articles': rule({
+          tags: [
+            tags.articles.detail,
+            ['max', [tags.articles.list]],
+            [{ expire: 0 }, [tags.articles.route]],
+          ],
+          paths: [paths.articles.detail],
+        }),
+      },
+    },
+    'com.example.inventory.updated': on('com.example.inventory.updated', ({ data }) => ({
+      tags: [tags.commerce.products.detail({ id: data.productId })],
+      operations: [{ layer: 'search', value: data.revision }],
+    })),
+    'com.example.inventory.deleted': on('com.example.inventory.deleted', ({ data }) => ({
+      tags: [tags.commerce.products.detail({ id: data.productId })],
+    })),
+  }),
+  execute: { search: ({ value }) => void value },
 })
 
-defineRevalidation({
-  secret: 'whsec_c2VjcmV0',
-  rules: ({ on }) => [
-    // @ts-expect-error Operations must name a configured executor.
-    on({ type: resourceChangedEventType }, () => ({
-      operations: [{ layer: 'missing', value: null }],
-    })),
-  ],
-  execute: { search: () => {} },
+cache.tags.articles.detail({ id: '42' })
+cache.tags.articles.route({ locale: 'pl', slug: 'hello' })
+cache.tags.commerce.products.detail({ id: '123' })
+cache.paths.articles.detail({ locale: 'pl', slug: 'hello' })
+cache.paths.articles.all()
+
+// @ts-expect-error Template arguments must match the declaration.
+cache.tags.articles.detail({ slug: 'hello' })
+// @ts-expect-error All required template values are required.
+cache.tags.articles.route({ locale: 'pl' })
+// @ts-expect-error Unknown nested helpers are not available.
+cache.tags.unknown.detail()
+
+defineCache({
+  tags: { article: 'article:[id]' },
+  paths: { article: '/articles/[id]' },
+  rules: ({ tags, paths, rule }) => ({
+    article: [tags.article],
+    advanced: rule({ paths: [paths.article] }),
+    invalidTag: rule({
+      // @ts-expect-error Path references cannot be used as tags.
+      tags: [paths.article],
+    }),
+    invalidPath: rule({
+      // @ts-expect-error Tag references cannot be used as paths.
+      paths: [tags.article],
+    }),
+    invalidProfile: rule({
+      tags: [
+        // @ts-expect-error Profile groups only accept tag references.
+        ['max', [paths.article]],
+      ],
+    }),
+  }),
 })
+
+const POST = cacheInvalidationHandler({ config: cache, secret: 'whsec_c2VjcmV0' })
+void POST
 
 const dispatcher: Dispatcher = http({
-  targets: {
-    website: { url: 'https://example.test/api/revalidate', secret: 'whsec_c2VjcmV0' },
-  },
+  targets: { website: { url: 'https://example.test/api/invalidate', secret: 'whsec_c2VjcmV0' } },
 })
-
 const outcome: DispatchOutcome = { status: 'accepted', results: [] }
-
-const customEventType = 'com.example.pricing.changed.v1'
-const customEventConsumer = defineRevalidation({
-  secret: 'whsec_c2VjcmV0',
-  schemas: { [customEventType]: v.object({ key: v.string() }) },
-  tags: { pricing: 'pricing' },
-  rules: ({ tags, on }) => [
-    on({ type: customEventType }, ({ data }) => ({
-      tags: data.key === 'pricing' ? [tags.pricing()] : [],
-    })),
-  ],
-})
-
-const customDispatcher: Dispatcher = {
-  async dispatch({ events }) {
-    const event: CloudEvent | undefined = events[0]
-    void event
-    return { status: 'accepted', results: [] }
-  },
+const event: CloudEvent = {
+  specversion: '1.0',
+  id: 'rev_example',
+  source: 'https://example.test',
+  type: 'com.example.event',
 }
-
 void dispatcher
-void customDispatcher
-void customEventConsumer
 void outcome
+void event
 void cacheProfile

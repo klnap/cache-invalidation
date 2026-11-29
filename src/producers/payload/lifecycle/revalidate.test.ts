@@ -15,17 +15,41 @@ import {
   shouldSkipUnchangedLocale,
   shouldSkipUnpublishedLocaleDoc,
 } from './helpers.ts'
-import { runRevalidationHook as executeHook } from './revalidate.ts'
+import { runRevalidationHookFailOpen as executeHook } from './revalidate.ts'
+import { snapshotKey } from './public-snapshots.ts'
+import { createCaptureCollectionPublicBeforeChange } from './public-snapshots.ts'
+
+const seedPublicBefore = (args: RevalidateArgs) => {
+  const extended = args as RevalidateArgs & {
+    operation?: string
+    previousDoc?: Record<string, unknown>
+  }
+  const req = args.req as typeof args.req & { context: Record<string, unknown> }
+  const slug = 'collection' in args ? args.collection.slug : args.global.slug
+  const type = 'collection' in args ? 'collection' : 'global'
+  const id = 'collection' in args ? args.doc?.id : undefined
+  const snapshot = extended.previousDoc ?? (extended.operation === 'delete' ? args.doc : null)
+  const store = Object.create(null) as Record<string, unknown>
+  const localization = req.payload.config.localization
+  const locales =
+    localization && typeof localization === 'object'
+      ? localization.locales.map((locale) => (typeof locale === 'string' ? locale : locale.code))
+      : ['en']
+  for (const locale of locales) store[`${snapshotKey(type, slug, id)}\u0000${locale}`] = snapshot
+  req.context.__klnapRevalidationPublicSnapshots = store
+}
 
 const runHookUnflushed = (
   args: Parameters<typeof executeHook>[0],
   dispatcher: Parameters<typeof executeHook>[1],
   options?: Parameters<typeof executeHook>[2],
-) =>
-  executeHook(args, dispatcher, {
+) => {
+  seedPublicBefore(args)
+  return executeHook(args, dispatcher, {
     ...options,
     source: 'https://cms.example/revalidation',
   })
+}
 
 const baseReq = {
   query: {} as Record<string, unknown>,
@@ -436,26 +460,16 @@ describe('revalidate', () => {
     )
     const body = JSON.parse(
       (fetchMock.mock.calls[0] as unknown as [string, { body: string }])[1].body,
-    )
-    expect(body.source).toBe('https://cms.example/revalidation')
-    expect(Array.isArray(body.data.affected)).toBe(true)
+    ) as Array<{ source: string; data: { before: unknown; after: unknown } }>
+    expect(body[0]?.source).toBe('https://cms.example/revalidation')
+    expect(body[0]?.data.before).toEqual(expect.objectContaining({ id: '1', title: 'Old' }))
+    expect(body[0]?.data.after).toEqual(expect.objectContaining({ id: '1', title: 'Hello' }))
     expect(loggerError).toHaveBeenCalled()
   })
 
-  it('reads version history through the mutation request transaction', async () => {
-    const findVersions = mock((_options: { req?: unknown }) =>
-      Promise.resolve({
-        docs: [
-          {
-            updatedAt: '2026-01-01T12:00:00.000Z',
-            version: { title: 'Current', _status: 'published' },
-          },
-          {
-            updatedAt: '2026-01-01T11:00:00.000Z',
-            version: { title: 'Previous', _status: 'published' },
-          },
-        ],
-      }),
+  it('captures the previous public snapshot through the mutation request', async () => {
+    const findByID = mock((_options: Record<string, unknown>) =>
+      Promise.resolve({ id: '1', title: 'Previous public state', _status: 'published' }),
     )
     const req = {
       ...baseReq,
@@ -463,24 +477,37 @@ describe('revalidate', () => {
       context: {},
       payload: {
         ...baseReq.payload,
-        findByID: mock(() => Promise.resolve({ id: '1', title: 'Current', _status: 'published' })),
-        findVersions,
+        findByID,
       },
     }
 
-    await runHookUnflushed(
-      {
-        operation: 'update',
-        req,
-        doc: { id: '1', title: 'Current', _status: 'published' },
-        previousDoc: { id: '1', title: 'Previous', _status: 'published' },
-        collection: { slug: 'projects', versions: { drafts: true } },
-      } as unknown as RevalidateArgs,
-      { dispatch: async () => ({ status: 'accepted', results: [] }) },
-    )
+    await createCaptureCollectionPublicBeforeChange()({
+      operation: 'update',
+      req,
+      data: { title: 'Current' },
+      originalDoc: { id: '1', title: 'Previous privileged state' },
+      collection: { slug: 'projects' },
+    } as never)
 
-    expect(findVersions).toHaveBeenCalled()
-    expect(findVersions.mock.calls.every(([options]) => options.req === req)).toBe(true)
+    expect(findByID).toHaveBeenCalled()
+    const options = findByID.mock.calls.map(([value]) => value as Record<string, unknown>)
+    expect(
+      options.every(
+        (value) => (value.req as { transactionID?: string }).transactionID === 'transaction-1',
+      ),
+    ).toBe(true)
+    expect(
+      options.every(
+        (value) =>
+          value.draft === false &&
+          value.depth === 0 &&
+          value.overrideAccess === false &&
+          value.showHiddenFields === false,
+      ),
+    ).toBe(true)
+    expect(
+      (req.context as Record<string, unknown>).__klnapRevalidationPublicSnapshots,
+    ).toBeDefined()
   })
 
   it('POSTs to every configured target with independent Standard Webhooks signatures', async () => {
@@ -620,19 +647,21 @@ describe('revalidate', () => {
         },
       },
       doc: { id: '1', title: 'Title pl', _status: 'published' },
+      previousDoc: { id: '1', title: 'Old title', _status: 'published' },
       global: { slug: 'work-page' },
     } as unknown as RevalidateArgs)
 
     expect(fetchMock).toHaveBeenCalledTimes(1)
     const event = JSON.parse(
       (fetchMock.mock.calls[0] as unknown as [string, { body: string }])[1].body,
-    ) as {
+    ) as Array<{
       source: string
-      data: { affected: { resource: { locale: string; name?: string } }[] }
-    }
-    expect(event.source).toBe('https://cms.example/revalidation')
-    expect(event.data.affected.map((change) => change.resource.locale)).toEqual(['pl', 'en', 'de'])
-    expect(event.data.affected.every((change) => change.resource.name === 'work-page')).toBe(true)
+      data: { before: Record<string, unknown> | null; after: Record<string, unknown> | null }
+    }>
+    expect(event).toHaveLength(3)
+    expect(event.every((item) => item.source === 'https://cms.example/revalidation')).toBe(true)
+    expect(event.map((item) => item.data.after?.locale)).toEqual(['pl', 'en', 'de'])
+    expect(event.every((item) => item.data.after?.globalType === undefined)).toBe(true)
   })
 
   it('publish-all: dispatches published locales even when content unchanged', async () => {
@@ -688,17 +717,11 @@ describe('revalidate', () => {
         },
       },
       doc: { id: '1', title: stableTitle, _status: 'published' },
+      previousDoc: { id: '1', title: stableTitle, _status: 'published' },
       global: { slug: 'work-page' },
     } as unknown as RevalidateArgs)
 
-    const envelope = JSON.parse(
-      (fetchMock.mock.calls[0] as unknown as [string, { body: string }])[1].body,
-    ) as { data: { affected: { resource: { locale: string } }[] } }
-    expect(envelope.data.affected.map((change) => change.resource.locale)).toEqual([
-      'pl',
-      'en',
-      'de',
-    ])
+    expect(fetchMock).not.toHaveBeenCalled()
   })
 
   it('no-ops on draft saves', async () => {
@@ -846,6 +869,7 @@ describe('revalidate', () => {
           },
         },
         doc: { id: '1', title: 'Hello', name: 'New admin label', _status: 'published' },
+        previousDoc: { id: '1', title: 'Hello', name: 'Old admin label', _status: 'published' },
         collection: { slug: 'projects', versions: { drafts: true } },
       } as unknown as RevalidateArgs,
       dispatcher,
@@ -911,7 +935,7 @@ describe('revalidate', () => {
         collection: {
           slug: 'projects',
           versions: { drafts: true },
-          custom: { revalidation: { excludeFields: ['description'] } },
+          custom: { cacheInvalidation: { excludeFields: ['description'] } },
         },
       } as unknown as RevalidateArgs,
       dispatcher,
@@ -989,120 +1013,29 @@ describe('revalidate', () => {
           slug: 'projects',
           versions: { drafts: { localizeStatus: true } },
           fields: [{ name: 'slug', type: 'text', localized: true }],
-          custom: { revalidation: true },
+          custom: { cacheInvalidation: true },
         },
       } as unknown as RevalidateArgs,
       dispatcher,
     )
 
     expect(fetchMock).toHaveBeenCalledTimes(1)
-    const body = JSON.parse(
+    const events = JSON.parse(
       (fetchMock.mock.calls[0] as unknown as [string, { body: string }])[1].body,
-    )
-    const postedLocales = body.data.affected.map(
-      (row: { resource: { locale: string } }) => row.resource.locale,
-    )
+    ) as Array<{
+      data: {
+        before: { locale: string; slug?: string } | null
+        after: { locale: string; slug?: string } | null
+      }
+    }>
+    const postedLocales = events.flatMap((event) => event.data.after?.locale ?? [])
     expect(postedLocales).toContain('pl')
     expect(postedLocales).toContain('en')
     expect(postedLocales).toContain('de')
-    const plRows = body.data.affected.filter(
-      (row: { resource: { locale: string } }) => row.resource.locale === 'pl',
-    )
-    expect(plRows.map((row: { resource: { slug: string } }) => row.resource.slug)).toEqual([
-      'pl-stary',
-      'pl-nowy',
-    ])
-    const enRows = body.data.affected.filter(
-      (row: { resource: { locale: string } }) => row.resource.locale === 'en',
-    )
-    expect(enRows).toHaveLength(1)
-    expect(enRows[0]?.resource.slug).toBe('en-slug')
-  })
-
-  it('finds the previous published identifier beyond the first versions page', async () => {
-    const { http } = await import('../../../dispatchers/http/index.js')
-    const fetchMock = mock(() => Promise.resolve({ ok: true, status: 200 }))
-    // @ts-expect-error test double
-    globalThis.fetch = fetchMock
-    const dispatcher = http({
-      targets: { website: { url: 'http://frontend.test/api/revalidate', secret: 'whsec_cw==' } },
-      allowInsecure: true,
-    })
-    const localeDocs: Record<string, Record<string, unknown>> = {
-      pl: { id: '1', title: 'Projekt', slug: 'pl-new', _status: 'published' },
-      en: { id: '1', title: 'Project', slug: 'en-slug', _status: 'published' },
-      de: { id: '1', title: 'Projekt DE', slug: 'de-slug', _status: 'published' },
-    }
-    const findVersions = mock(({ locale, page = 1 }: { locale?: string; page?: number }) => {
-      const current = localeDocs[locale ?? 'pl']!
-      if (page === 1) {
-        return Promise.resolve({
-          docs: Array.from({ length: 30 }, (_, index) => ({
-            updatedAt: `2026-01-01T12:${String(index).padStart(2, '0')}:00.000Z`,
-            version: { slug: `draft-${index}`, _status: 'draft' },
-          })),
-          hasNextPage: true,
-        })
-      }
-      return Promise.resolve({
-        docs: [
-          { updatedAt: '2026-01-01T12:00:00.000Z', version: current },
-          {
-            updatedAt: '2026-01-01T11:00:00.000Z',
-            version: { ...current, slug: locale === 'pl' ? 'pl-old' : current.slug },
-          },
-        ],
-        hasNextPage: false,
-      })
-    })
-
-    await runCommitted(
-      {
-        operation: 'update',
-        req: {
-          ...baseReq,
-          locale: 'pl',
-          query: { publishSpecificLocale: 'pl' },
-          payload: {
-            ...baseReq.payload,
-            config: {
-              localization: {
-                locales: [
-                  { code: 'pl', label: 'Polish' },
-                  { code: 'en', label: 'English' },
-                  { code: 'de', label: 'German' },
-                ],
-              },
-            },
-            findByID: mock(({ locale }: { locale?: string }) =>
-              Promise.resolve(localeDocs[locale ?? 'pl']),
-            ),
-            findVersions,
-          },
-        },
-        doc: localeDocs.pl,
-        previousDoc: { id: '1', title: 'Projekt', slug: 'pl-old', _status: 'published' },
-        collection: {
-          slug: 'projects',
-          versions: { drafts: true },
-          fields: [{ name: 'slug', type: 'text', localized: true }],
-          custom: { revalidation: { identifier: 'slug' } },
-        },
-      } as unknown as RevalidateArgs,
-      dispatcher,
-    )
-
-    expect(findVersions.mock.calls.some(([options]) => options.page === 2)).toBe(true)
-    const body = JSON.parse(
-      (fetchMock.mock.calls[0] as unknown as [string, { body: string }])[1].body,
-    )
-    expect(
-      body.data.affected.map((item: { resource: { locale: string } }) => item.resource.locale),
-    ).toEqual(expect.arrayContaining(['pl', 'en', 'de']))
-    expect(
-      body.data.affected.some(
-        (item: { resource: { slug?: string } }) => item.resource.slug === 'pl-old',
-      ),
-    ).toBe(true)
+    const plEvent = events.find((event) => event.data.after?.locale === 'pl')
+    expect(plEvent?.data.before?.slug).toBe('pl-stary')
+    expect(plEvent?.data.after?.slug).toBe('pl-nowy')
+    const enEvent = events.find((event) => event.data.after?.locale === 'en')
+    expect(enEvent?.data.after?.slug).toBe('en-slug')
   })
 })

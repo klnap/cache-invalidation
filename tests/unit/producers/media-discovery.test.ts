@@ -8,7 +8,7 @@ const upload = (name: string, extra: Record<string, unknown> = {}) => ({
   relationTo: 'media',
   ...extra,
 })
-const optedIn = { revalidation: true }
+const optedIn = { cacheInvalidation: true }
 
 const config = {
   collections: [
@@ -33,7 +33,7 @@ const config = {
       ],
     },
     { slug: 'pages', fields: [upload('hero')] },
-    { slug: 'off', custom: { revalidation: { enabled: false } }, fields: [upload('hero')] },
+    { slug: 'off', custom: { cacheInvalidation: { enabled: false } }, fields: [upload('hero')] },
   ],
   globals: [
     {

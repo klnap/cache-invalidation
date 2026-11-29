@@ -1,19 +1,19 @@
 import type { EventSelector } from '../../core/event-selector.js'
 
-export type RevalidationTarget = {
+export type CacheInvalidationTarget = {
   url: string
   secret: string
   filter?: EventSelector
 }
 
-export type TargetConfig = Record<string, RevalidationTarget>
+export type TargetConfig = Record<string, CacheInvalidationTarget>
 
 export const toTargetList = (config: TargetConfig) =>
   Object.entries(config).map(([name, target]) => ({ name, ...target }))
 
 export const validateTarget = (
   name: string,
-  target: RevalidationTarget,
+  target: CacheInvalidationTarget,
   allowInsecure = false,
 ): void => {
   let url: URL

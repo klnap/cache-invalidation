@@ -1,11 +1,11 @@
 import { describe, expect, it } from 'bun:test'
-import { changesToRevalidationEvent } from './schema.ts'
+import { changesToRevalidationEvents } from './schema.ts'
 
 const source = 'https://cms.example/revalidation'
 
-describe('changesToRevalidationEvent', () => {
-  it('keeps the trigger separate from all current, previous, and dependent identities', () => {
-    const event = changesToRevalidationEvent(
+describe('changesToRevalidationEvents', () => {
+  it('emits public before and after snapshots with optional affected resources', () => {
+    const events = changesToRevalidationEvents(
       [
         {
           type: 'collection',
@@ -13,15 +13,9 @@ describe('changesToRevalidationEvent', () => {
           operation: 'update',
           locale: 'en',
           doc: { id: '1', slug: 'doc-slug' },
-          routeSlug: 'routing-slug',
-        },
-        {
-          type: 'collection',
-          slug: 'projects',
-          operation: 'update',
-          locale: 'en',
-          doc: { id: '1', slug: 'old-slug' },
-          identifiers: { slug: 'old-slug' },
+          before: { id: '1', locale: 'en', slug: 'old' },
+          after: { id: '1', locale: 'en', slug: 'new' },
+          affected: [{ type: 'payload.collection.articles', data: { id: '9', slug: 'article' } }],
         },
         {
           type: 'global',
@@ -29,40 +23,40 @@ describe('changesToRevalidationEvent', () => {
           operation: 'update',
           locale: 'en',
           doc: {},
+          before: null,
+          after: { id: 'settings', locale: 'en', title: 'Updated' },
         },
       ],
       source,
     )
 
-    expect(event).toMatchObject({
+    expect(events).toHaveLength(2)
+    expect(events[0]).toMatchObject({
       specversion: '1.0',
       source,
-      type: 'com.klnap.revalidation.resource.changed.v1',
+      type: 'payload.collection.projects',
       datacontenttype: 'application/json',
+      dataschema: 'urn:klnap:revalidation:resource-change:v1',
       data: {
         operation: 'update',
-        resource: {
-          type: 'payload.collection',
-          name: 'projects',
-          id: '1',
-          locale: 'en',
-          slug: 'routing-slug',
-        },
-        affected: [
-          { operation: 'update', resource: { slug: 'routing-slug' } },
-          {
-            operation: 'update',
-            resource: { slug: 'old-slug', identifiers: { slug: 'old-slug' } },
-          },
-          { operation: 'update', resource: { type: 'payload.global', name: 'settings' } },
-        ],
+        before: { id: '1', locale: 'en', slug: 'old' },
+        after: { id: '1', locale: 'en', slug: 'new' },
+        affected: [{ type: 'payload.collection.articles', data: { id: '9', slug: 'article' } }],
       },
     })
-    expect(event.id).toMatch(/^rev_[0-9a-f-]{36}$/)
-    expect(event.time).toBeTruthy()
+    expect(events[1]).toMatchObject({
+      type: 'payload.global.settings',
+      data: {
+        operation: 'update',
+        before: null,
+        after: { id: 'settings', locale: 'en', title: 'Updated' },
+      },
+    })
+    expect(events[0]?.id).toMatch(/^rev_[0-9a-f-]{36}$/)
+    expect(events[0]?.time).toBeTruthy()
   })
 
-  it('rejects an empty change set', () => {
-    expect(() => changesToRevalidationEvent([], source)).toThrow()
+  it('returns an empty batch for an empty change set', () => {
+    expect(changesToRevalidationEvents([], source)).toEqual([])
   })
 })

@@ -4,16 +4,19 @@ import { http } from '../../../src/dispatchers/http/index.ts'
 import type { CloudEvent } from '../../../src/core/cloudevents.ts'
 
 const secret = `whsec_${Buffer.from('test-secret').toString('base64')}`
-const event = (id: string, operation = 'update'): CloudEvent => ({
+const event = (
+  id: string,
+  operation = 'update',
+  type = 'payload.collection.pages',
+): CloudEvent => ({
   specversion: '1.0',
   id: `rev_${id}`,
   source: 'urn:test:cms',
-  type: 'com.test.resource.changed.v1',
+  type,
   datacontenttype: 'application/json',
   data: {
     operation,
-    resource: { type: 'payload.collection', name: 'pages' },
-    affected: [{ operation, resource: { type: 'payload.collection', name: 'pages' } }],
+    arbitraryDomainData: { operation },
   },
 })
 
@@ -60,17 +63,7 @@ describe('http dispatcher', () => {
       return new Response(null, { status: 204 })
     }) as unknown as typeof fetch
     const nonMatching = {
-      ...event('ignored'),
-      data: {
-        operation: 'update',
-        resource: { type: 'payload.collection', name: 'products' },
-        affected: [
-          {
-            operation: 'update',
-            resource: { type: 'payload.collection', name: 'products' },
-          },
-        ],
-      },
+      ...event('ignored', 'update', 'payload.collection.products'),
     }
 
     const result = await http({
@@ -80,7 +73,7 @@ describe('http dispatcher', () => {
         pages: {
           url: 'https://pages.test',
           secret,
-          filter: { affected: { type: 'payload.collection', name: 'pages' } },
+          filter: { type: 'payload.collection.pages' },
         },
       },
     }).dispatch({

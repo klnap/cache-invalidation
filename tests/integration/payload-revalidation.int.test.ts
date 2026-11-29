@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'bun:test'
 import type { CollectionConfig } from 'payload'
 
 import type { DispatchInput, DispatchOutcome } from '../../src/core/index.js'
-import { revalidation } from '../../src/producers/payload/plugin.js'
+import { cacheInvalidation } from '../../src/producers/payload/plugin.js'
 import { createTestPayload, type TestPayloadHandle } from './helpers/test-payload.js'
 
 const dispatches: DispatchInput[] = []
@@ -23,14 +23,33 @@ const findItems = (start: number) =>
     .flatMap((dispatch) => dispatch.events)
     .filter((event) => event.source === source)
     .flatMap((event) => {
-      const data = event.data as {
-        affected?: Array<{ operation: string; resource: Record<string, unknown> }>
+      const change = event.data as {
+        operation: string
+        before: Record<string, unknown> | null
+        after: Record<string, unknown> | null
+        affected?: Array<{ type: string; data: Record<string, unknown> }>
       }
-      return (data.affected ?? []).map(({ operation, resource }) => ({
+      const collection = event.type.split('.').at(-1)
+      const rows: Array<{
+        operation: string
+        collection: string | undefined
+        data: Record<string, unknown>
+      }> = []
+      for (const snapshot of [change.before, change.after]) {
+        if (snapshot) rows.push({ operation: change.operation, collection, data: snapshot })
+      }
+      for (const affected of change.affected ?? []) {
+        rows.push({
+          operation: change.operation,
+          collection: affected.type.split('.').at(-1),
+          data: affected.data,
+        })
+      }
+      return rows.map(({ operation, collection: name, data }) => ({
         operation,
-        collection: resource.name,
-        documentId: resource.id,
-        slug: resource.slug,
+        collection: name,
+        documentId: data.id,
+        slug: data.slug,
       }))
     })
 
@@ -41,20 +60,34 @@ const waitForDispatch = async (start: number): Promise<Array<Record<string, unkn
     if (items.length) return items
     await Bun.sleep(10)
   }
-  throw new Error('Payload revalidation dispatch did not arrive within 10 seconds')
+  throw new Error('Payload cacheInvalidation dispatch did not arrive within 10 seconds')
 }
 
-describe('Payload revalidation (SQLite integration)', () => {
+describe('Payload cacheInvalidation (SQLite integration)', () => {
   beforeAll(async () => {
     const collection: CollectionConfig = {
       slug: 'articles',
-      custom: { revalidation: { identifier: 'slug' } },
+      custom: { cacheInvalidation: true },
+      access: { read: () => true },
       fields: [
         { name: 'title', type: 'text', required: true },
         { name: 'slug', type: 'text', required: true },
       ],
     }
-    handle = await createTestPayload([collection], [revalidation({ source, dispatcher })])
+    const draftCollection: CollectionConfig = {
+      slug: 'draft-articles',
+      custom: { cacheInvalidation: true },
+      access: { read: () => true },
+      versions: { drafts: true },
+      fields: [
+        { name: 'title', type: 'text', required: true },
+        { name: 'slug', type: 'text', required: true },
+      ],
+    }
+    handle = await createTestPayload(
+      [collection, draftCollection],
+      [cacheInvalidation({ source, dispatcher })],
+    )
   })
 
   afterAll(async () => {
@@ -72,7 +105,7 @@ describe('Payload revalidation (SQLite integration)', () => {
       expect.objectContaining({
         operation: 'create',
         collection: 'articles',
-        documentId: String(created.id),
+        documentId: created.id,
         slug: 'original',
       }),
     )
@@ -92,13 +125,13 @@ describe('Payload revalidation (SQLite integration)', () => {
         expect.objectContaining({
           operation: 'update',
           collection: 'articles',
-          documentId: String(created.id),
+          documentId: created.id,
           slug: 'original',
         }),
         expect.objectContaining({
           operation: 'update',
           collection: 'articles',
-          documentId: String(created.id),
+          documentId: created.id,
           slug: 'updated',
         }),
       ]),
@@ -127,7 +160,7 @@ describe('Payload revalidation (SQLite integration)', () => {
       { title: 'Keep me' },
     )
     expect(await waitForDispatch(dispatchStart)).toContainEqual(
-      expect.objectContaining({ operation: 'create', documentId: String(created.id) }),
+      expect.objectContaining({ operation: 'create', documentId: created.id }),
     )
 
     nextOutcome = { status: 'accepted', results: [] }
@@ -137,11 +170,139 @@ describe('Payload revalidation (SQLite integration)', () => {
       expect.objectContaining({
         operation: 'delete',
         collection: 'articles',
-        documentId: String(created.id),
+        documentId: created.id,
       }),
     )
     await expect(
       handle.payload.findByID({ collection: 'articles', id: created.id }),
     ).rejects.toThrow()
+  })
+
+  it('does not dispatch when a versioned collection creates an unpublished draft', async () => {
+    const dispatchStart = dispatches.length
+    await handle.payload.create({
+      collection: 'draft-articles',
+      data: { title: 'Draft only', slug: 'draft-only' },
+      draft: true,
+    })
+
+    // Payload's public Local API read can return the draft for a document without a published version.
+    await Bun.sleep(1_200)
+    const events = dispatches
+      .slice(dispatchStart)
+      .flatMap((dispatch) => dispatch.events)
+      .filter((event) => event.source === source)
+    expect(events).toHaveLength(0)
+  })
+
+  it('emits only published before/after transitions for a versioned collection', async () => {
+    const created = await handle.payload.create({
+      collection: 'draft-articles',
+      data: { title: 'Draft version', slug: 'draft-version' },
+      draft: true,
+    })
+
+    let dispatchStart = dispatches.length
+    await handle.payload.update({
+      collection: 'draft-articles',
+      id: created.id,
+      data: { _status: 'published' },
+      draft: false,
+    })
+    await waitForDispatch(dispatchStart)
+    let event = dispatches
+      .slice(dispatchStart)
+      .flatMap((dispatch) => dispatch.events)
+      .find((candidate) => candidate.type === 'payload.collection.draft-articles')
+    let change = event?.data as {
+      before: Record<string, unknown> | null
+      after: Record<string, unknown> | null
+    }
+    expect(change.before).toBeNull()
+    expect(change.after).toMatchObject({ title: 'Draft version', _status: 'published' })
+
+    dispatchStart = dispatches.length
+    await handle.payload.update({
+      collection: 'draft-articles',
+      id: created.id,
+      data: { title: 'Published update' },
+      draft: false,
+    })
+    await waitForDispatch(dispatchStart)
+    event = dispatches
+      .slice(dispatchStart)
+      .flatMap((dispatch) => dispatch.events)
+      .find((candidate) => candidate.type === 'payload.collection.draft-articles')
+    change = event?.data as {
+      before: Record<string, unknown> | null
+      after: Record<string, unknown> | null
+    }
+    expect(change.before).toMatchObject({ title: 'Draft version', _status: 'published' })
+    expect(change.after).toMatchObject({ title: 'Published update', _status: 'published' })
+
+    dispatchStart = dispatches.length
+    await handle.payload.update({
+      collection: 'draft-articles',
+      id: created.id,
+      data: { title: 'Pending draft' },
+      draft: true,
+    })
+    await Bun.sleep(1_200)
+    expect(dispatches.slice(dispatchStart).flatMap((dispatch) => dispatch.events)).toHaveLength(0)
+    expect(
+      await handle.payload.findByID({ collection: 'draft-articles', id: created.id }),
+    ).toMatchObject({ title: 'Published update' })
+
+    dispatchStart = dispatches.length
+    await handle.payload.update({
+      collection: 'draft-articles',
+      id: created.id,
+      data: { _status: 'draft' },
+      draft: false,
+    })
+    await waitForDispatch(dispatchStart)
+    event = dispatches
+      .slice(dispatchStart)
+      .flatMap((dispatch) => dispatch.events)
+      .find((candidate) => candidate.type === 'payload.collection.draft-articles')
+    change = event?.data as {
+      before: Record<string, unknown> | null
+      after: Record<string, unknown> | null
+    }
+    expect(change.before).toMatchObject({ title: 'Published update' })
+    expect(change.after).toBeNull()
+
+    dispatchStart = dispatches.length
+    await handle.payload.update({
+      collection: 'draft-articles',
+      id: created.id,
+      data: { _status: 'published' },
+      draft: false,
+    })
+    await waitForDispatch(dispatchStart)
+    event = dispatches
+      .slice(dispatchStart)
+      .flatMap((dispatch) => dispatch.events)
+      .find((candidate) => candidate.type === 'payload.collection.draft-articles')
+    change = event?.data as {
+      before: Record<string, unknown> | null
+      after: Record<string, unknown> | null
+    }
+    expect(change.before).toBeNull()
+    expect(change.after).toMatchObject({ title: 'Pending draft', _status: 'published' })
+
+    dispatchStart = dispatches.length
+    await handle.payload.delete({ collection: 'draft-articles', id: created.id })
+    await waitForDispatch(dispatchStart)
+    event = dispatches
+      .slice(dispatchStart)
+      .flatMap((dispatch) => dispatch.events)
+      .find((candidate) => candidate.type === 'payload.collection.draft-articles')
+    change = event?.data as {
+      before: Record<string, unknown> | null
+      after: Record<string, unknown> | null
+    }
+    expect(change.before).toMatchObject({ title: 'Pending draft', _status: 'published' })
+    expect(change.after).toBeNull()
   })
 })

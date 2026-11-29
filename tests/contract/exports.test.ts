@@ -13,21 +13,21 @@ const publicExports = {
     'aggregateDispatchOutcomes',
     'createDispatchError',
     'matchesEventSelector',
-    'matchingAffectedResources',
     'parseCloudEvents',
-    'resourceChangedEventType',
-    'resourceChangedSchema',
+    'resourceChangeV1DataSchema',
+    'resourceChangeV1DataSchemaUri',
+    'serializeCloudEvent',
+    'serializeCloudEventBatch',
     'validateStandardSchema',
   ],
   './producers/payload': [
-    'RevalidationExcludeFieldsError',
     'normalizeExcludeFields',
-    'readRevalidationExcludeFields',
+    'readCacheInvalidationExcludeFields',
     'resolveExcludeFields',
-    'revalidation',
-    'revalidationOrderableHooks',
+    'cacheInvalidationOrderableHooks',
+    'cacheInvalidation',
   ],
-  './consumers/next': ['defineRevalidation'],
+  './consumers/next': ['defineCache', 'cacheInvalidationHandler'],
   './dispatchers': ['http'],
   './dispatchers/http': ['http'],
 } as const
@@ -43,25 +43,34 @@ describe('package export subpaths', () => {
   for (const [subpath, names] of Object.entries(publicExports)) {
     it(`resolves ${subpath}`, async () => {
       const specifier =
-        subpath === '.' ? '@klnap/revalidation' : `@klnap/revalidation${subpath.slice(1)}`
+        subpath === '.'
+          ? '@klnap/cache-invalidation'
+          : `@klnap/cache-invalidation${subpath.slice(1)}`
       const mod = await import(specifier)
       expect(Object.keys(mod).sort()).toEqual([...names].sort())
+      if (subpath === './consumers/next') {
+        expect(mod).not.toHaveProperty('revalidationHandler')
+        expect(mod).not.toHaveProperty('defineRevalidation')
+      }
+      if (subpath === './producers/payload') {
+        expect(mod).not.toHaveProperty('revalidation')
+      }
     })
   }
 
   it('dispatchers barrel exposes only the current transport API', async () => {
-    const mod = await import('@klnap/revalidation/dispatchers')
+    const mod = await import('@klnap/cache-invalidation/dispatchers')
     expect(mod).toHaveProperty('http')
     expect(mod).not.toHaveProperty('normalizeTargets')
     expect(mod).not.toHaveProperty('resolveRevalidationTargets')
   })
 
   it('does not expose an unbound route handler or module registry', async () => {
-    const mod = await import('@klnap/revalidation/consumers/next')
+    const mod = await import('@klnap/cache-invalidation/consumers/next')
     expect(mod).not.toHaveProperty('POST')
-    expect(mod).not.toHaveProperty('getDefinedRevalidation')
-    expect(mod).not.toHaveProperty('resetDefinedRevalidation')
+    expect(mod).not.toHaveProperty('getDefinedCache')
+    expect(mod).not.toHaveProperty('resetDefinedCache')
     expect(mod).not.toHaveProperty('createCache')
-    expect(mod).not.toHaveProperty('createRevalidationHandler')
+    expect(mod).not.toHaveProperty('createHandler')
   })
 })

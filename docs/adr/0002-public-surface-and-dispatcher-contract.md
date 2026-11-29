@@ -10,11 +10,11 @@ Defined in `package.json` `exports` (do not deep-import `src/`):
 
 | Subpath | Purpose |
 | :--- | :--- |
-| `@klnap/revalidation` | CloudEvents, the framework-independent resource-change contract, selectors, errors, and dispatcher types |
-| `@klnap/revalidation/producers/payload` | `revalidation()` Payload plugin |
-| `@klnap/revalidation/consumers/next` | `defineRevalidation` |
-| `@klnap/revalidation/dispatchers` | Barrel (prefer transport subpaths for tree shaking) |
-| `@klnap/revalidation/dispatchers/http` | HTTP dispatcher only |
+| `@klnap/cache-invalidation` | CloudEvents, optional Resource Change V1, errors, and dispatcher types |
+| `@klnap/cache-invalidation/producers/payload` | `cacheInvalidation()` Payload plugin |
+| `@klnap/cache-invalidation/consumers/next` | `defineCache()` and `cacheInvalidationHandler()` |
+| `@klnap/cache-invalidation/dispatchers` | Dispatcher barrel |
+| `@klnap/cache-invalidation/dispatchers/http` | HTTP dispatcher only |
 
 The package manifest defines the explicit public export map.
 
@@ -23,7 +23,8 @@ Exports point to compiled `dist/` entry points. Run `bun run build` before packi
 ## Dispatcher contract
 
 The historical export and dispatcher contract was replaced by the CloudEvents contract in ADRs
-0003–0005. See `docs/specification/vnext.md` and the package manifest for the current surface.
+0003–0005. See [1.0 architecture and contracts](../specification/1.0.0.md) and the package manifest
+for the current surface.
 
 ## Peer dependencies
 
@@ -32,4 +33,4 @@ interface; Valibot provides the built-in Payload schema.
 
 ## Runtime
 
-`@klnap/revalidation/consumers/next` uses `crypto.randomUUID()` (Web Crypto). Route handlers follow the host’s Next/Payload runtime.
+`@klnap/cache-invalidation/consumers/next` uses `crypto.randomUUID()` (Web Crypto). Route handlers follow the host’s Next/Payload runtime.

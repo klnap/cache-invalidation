@@ -2,16 +2,13 @@
 
 | Symptom | Cause | Fix |
 | --- | --- | --- |
-| `401 {"error":"Unauthorized"}` | The bearer token does not match the consumer's secret. | Set the same `REVALIDATION_SECRET` in both applications and redeploy. |
-| `405 {"error":"Method not allowed"}` | A GET request, for example from a browser. | Expected. The route accepts POST only. |
-| `400 Invalid JSON` | The body is not valid JSON. | Send `Content-Type: application/json` with a JSON body. |
-| `400 Missing source` | The envelope has no `source`. | Send `{"source": "...", "data": [...]}`. |
-| `400 Request body too large` | The body exceeds `maxBodyBytes` (256 KiB). | Send fewer items per request. The producer splits its own events. |
-| `400 Too many events (max 100)` | More than `maxEvents` items. | Send fewer items per request. |
-| `400 Unknown source: <name>` | Full DSL, and the source is not declared. | Declare it in `sources`, or fix the producer's `source` name. |
-| `500 Layer execution failed: <layer>` | An `execute` handler, or the `next` layer, threw. Also returned when a layer has no `execute` handler and is not `next`. | Check the layer's handler, or add an `execute` entry for the layer. |
-| `defineRevalidation must be called before the revalidation consumer POST route` | The route's module graph never ran `defineRevalidation`. | Import the declarations module from the route file. |
-| Dependent pages are not refreshed after a media change | The page uses a structure that is not discovered (see the compatibility table), or the page is unpublished. | Check the [compatibility table](producers/payload-media-dependencies.md#compatibility). |
-| Pages stay stale after an edit, with no error | The event was lost after retries, the consumer was unreachable, or the page does not call `cacheTag` for the affected tag. | Check the producer logs for dispatch failures, and confirm the cached function tags the same string the rule invalidates. |
-| Log `cache.revalidate.item.skipped` with `missing_param` | The event lacks a parameter the rule's template needs. | Make the producer send the field, or change the template. |
-| Dispatch error `target URL must use https` | An `http://` target that is neither loopback nor inside `development` or `test`. | Use HTTPS, or a loopback host for local receivers. |
+| `401 Unauthorized` | Standard Webhooks signature is missing, invalid, or outside the accepted timestamp window. | Check that the producer and `cacheInvalidationHandler` use the same secret and that the original request body reaches the handler. |
+| `403 Event source not allowed` | The event source is not in the handler's `allowedSources`. | Add the exact CloudEvents `source` URI to the local allowlist. |
+| `415 Unsupported media type` | Request content type is not a supported CloudEvents JSON format. | Send `application/cloudevents+json` or `application/cloudevents-batch+json`. |
+| `413 Request limit exceeded` | Body or event count exceeds the configured handler limit. | Reduce the batch size or set an appropriate transport limit. |
+| `400 Invalid request` | The body is malformed, an event is invalid, or recognized data fails local schema or planning validation. | Inspect consumer diagnostics without exposing them to the caller; correct the producer payload or local rule. |
+| `500 Internal server error` | Cache operation or custom execution failed. | Inspect consumer logs and the failed operation outcome. |
+| No cache change after delivery | The event type has no rule, the cached function lacks the matching tag, or its tag differs from the planned tag. | Check ignored-event outcomes, rule keys, and `cacheTag()` values. |
+| Old route remains cached | A concrete path or route-pattern scope does not match the intended Next.js route. | Check path parameters and use a scoped tuple for literal `page` or `layout` invalidation. |
+| Media edit misses dependent content | The media field shape is unsupported or the dependent resource is not enabled for cache invalidation. | Check [media dependency support](producers/payload-media-dependencies.md#supported-relationships) and resource configuration. |
+| Payload logs a delivery failure | Synchronous best-effort dispatch failed or exhausted bounded retries. | Check target URL, timeout, secret, and dispatcher logs. The Payload save remains fail-open. |

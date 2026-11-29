@@ -1,47 +1,97 @@
-# Cache templates and rule semantics
+# Cache tags and paths
 
-`defineRevalidation()` creates typed tag and path builders. The same builders work as callables in
-cached application code and as references in declarative resource mappings:
+`defineCache()` creates typed helpers for cache instrumentation and event rules. Nested declaration keys organize those helpers; they never change rendered values.
+
+## Recursive tags
 
 ```ts
-const { tags, paths, POST } = defineRevalidation({
-  secret,
-  tags: {
-    pages: '[locale]:pages',
-    page: '[locale]:page:[slug]',
+tags: {
+  articles: {
+    list: 'articles:[locale]',
+    detail: 'article:[id]',
+    route: 'article-route:[locale]:[slug]',
   },
-  paths: {
-    page: '/[locale]/[slug]',
+  categories: {
+    list: 'categories:[locale]',
   },
-  rules: ({ tags, paths }) => ({
-    'payload.collection.pages': {
-      tags: [tags.pages, tags.page],
-      paths: [paths.page],
+  commerce: {
+    products: {
+      list: 'products:[locale]',
+      detail: 'product:[id]',
     },
-  }),
+  },
+}
+```
+
+Use the generated helpers directly:
+
+```ts
+cache.tags.articles.detail({ id: '42' })
+cache.tags.commerce.products.detail({ id: '123' })
+```
+
+They render `article:42` and `product:123`. Group names do not add prefixes. Every placeholder is required by the helper's inferred TypeScript signature. Static tags need no parameters.
+
+Prefer stable entity tags such as `article:[id]`. Translated views can share this tag for content and related metadata when the application attaches it to those cache entries. Use route-specific tags for locale and slug dependencies.
+
+## Recursive paths
+
+Declare a string for a concrete URL template. Declare a tuple for a literal Next.js route pattern and scope:
+
+```ts
+paths: {
+  articles: {
+    home: '/',
+    detail: '/[locale]/articles/[slug]',
+    all: ['/[locale]/articles/[slug]', 'page'],
+    layout: ['/[locale]/articles', 'layout'],
+  },
+}
+```
+
+`cache.paths.articles.detail({ locale: 'pl', slug: 'hello' })` renders `/pl/articles/hello` and calls `revalidatePath()` without a scope. The tuple pattern stays literal and calls `revalidatePath(pattern, 'page' | 'layout')`. Path values are case-sensitive. Concrete paths do not receive an inferred scope. Paths do not accept tag profiles.
+
+## Recursive event rules
+
+Rules use exact CloudEvents type strings. Plain objects group rules; only leaf event keys match:
+
+```ts
+rules: ({ tags, paths }) => ({
+  payload: {
+    content: {
+      'payload.collection.articles': [
+        tags.articles.detail,
+        paths.articles.detail,
+      ],
+    },
+  },
 })
 ```
 
-Calling `tags.page({ locale: 'pl', slug: 'about' })` renders `pl:page:about`; calling
-`paths.page({ locale: 'pl', slug: 'about' })` renders `/pl/about`. Every bracketed parameter is
-required by the TypeScript helper. Static templates need no arguments.
+The `payload.content` keys do not become part of the match. Duplicate event types declared in different groups fail configuration. Use `rule({ tags, paths })` when an object descriptor must be distinct from a group.
 
-For each matching affected resource, the consumer resolves placeholders from `locale`, `slug`,
-`id`, and configured `identifiers`. Payload emits previous and current resources when a route
-identifier changes. The consumer expands both through the same mapping and deduplicates identical
-operations. Missing parameters are reported as incomplete invalidation; no malformed template
-result is executed.
+## Native tag profiles
 
-Tag parameters are limited to 256 characters. Path parameters are also checked for URL-segment
-safety: path separators, control characters, malformed percent escapes, dot segments, and
-query/fragment delimiters are rejected. These checks apply to untrusted event data as well as
-application calls.
+Set one global default at `config.tags.profile`. The library defaults to `{ expire: 0 }`. For a local override, group only tag helpers under `[profile, tagReferences]`:
 
-Use grouped mappings when multiple resources share one policy. Use `on()` with structured
-selectors and resolver callbacks only when conditions or application-specific logic require them.
-Both forms compile to the same internal rule and execution pipeline.
+```ts
+rules: ({ tags }) => ({
+  'payload.collection.articles': [
+    tags.articles.detail,
+    ['max', [tags.articles.list, tags.categories.list]],
+    [{ expire: 0 }, [tags.articles.route]],
+  ],
+})
+```
 
-Tag profiles use Next.js-native values. They inherit from the individual tag tuple, the rule, then
-the consumer configuration; tags default to `{ expire: 0 }`. Conflicting profiles for one tag reject
-the request before side effects. Path tuples can select a `page` or `layout` scope for literal
-dynamic route patterns. See the [Next.js consumer guide](../consumers/next.md).
+Each grouped reference becomes one `revalidateTag(tag, profile)` call. Paths are invalidated separately. The native named profile passes through unchanged. If a tag resolves more than once with conflicting profiles, planning fails instead of choosing by rule order.
+
+`cacheLife()` controls how long Next.js caches data. `revalidateTag()` controls on-demand invalidation. These settings are separate.
+
+## Before, after, and affected resources
+
+For Resource Change V1 events, declarations expand independently against `before`, `after`, and each matching affected resource. A slug change invalidates both old and new route values. Values from different snapshots are never combined. Missing required placeholders fail planning.
+
+Use a programmable rule for arrays, category ancestry, previous/current relationships, or application-specific projections. Affected resources activate declarative rules only.
+
+See the [Next.js consumer](../consumers/next.md) for schemas, programmable rules, and operation planning.

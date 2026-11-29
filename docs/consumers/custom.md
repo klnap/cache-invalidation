@@ -1,22 +1,19 @@
 # Custom consumers
 
-The package does not provide a framework-independent consumer factory. Its built-in consumer is
-the Next.js Route Handler; another framework or cache vendor needs an application-owned request
-handler and execution pipeline.
+A custom consumer authenticates deliveries, validates its local event contracts, resolves rules, plans operations, and invokes its cache platform's APIs. The package does not provide a generic consumer factory.
 
-The package root exports protocol primitives for custom consumers:
+The package root exports `parseCloudEvents`, CloudEvents content types, `validateStandardSchema`, Resource Change V1 types/schema, and the framework-independent dispatcher and error contracts.
 
-- `parseCloudEvents` parses one CloudEvent or an ordered CloudEvents batch.
-- `validateStandardSchema` validates event data with a Standard Schema V1 schema.
-- `resourceChangedSchema` and `resourceChangedEventType` describe the built-in resource-change
-  contract.
-- `matchesEventSelector` and `matchingAffectedResources` support selector and resource matching.
+## Receive HTTP events
 
-A custom consumer must implement its own authentication, request-size and item limits, source
-policy, schema lookup by CloudEvents `type`, rule resolution, and cache operations. Authenticate
-before parsing or running side effects. If receiving HTTP deliveries, verify the raw request bytes
-with Standard Webhooks; do not parse and reserialize the body before signature verification.
+Verify Standard Webhooks against the exact received body before parsing. Enforce body and event limits. Then parse CloudEvents, authorize sources, validate schemas from a local registry, and plan all effects before executing any. Never fetch schemas using an incoming `dataschema` URI.
 
-The [event contract](../concepts/event-contract.md) documents the shared protocol. For the
-complete built-in behavior, including authentication and request limits, see the
-[Next.js consumer guide](./next.md).
+Treat `(source, id)` as event identity. Reject conflicting event content under one identity in a delivery. Make duplicate invalidation idempotent; the protocol does not provide durable replay storage.
+
+## Handle Resource Change V1
+
+Resource Change V1 is optional. Validate its data with the exported `resourceChangeV1DataSchema` when `dataschema` matches `resourceChangeV1DataSchemaUri`. `before` and `after` are full independent snapshots, and both cannot be `null`. Expand each separately. Affected records contain `{ type, data }` and should activate declarative invalidation only.
+
+Custom event producers can use any CloudEvents `type` and data contract. Keep unknown data unknown until a local Standard Schema V1 validator has validated it.
+
+See the [event contract](../concepts/event-contract.md), [custom producers](../producers/custom.md), and the [Next.js consumer](./next.md) for the built-in pipeline.

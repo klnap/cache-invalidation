@@ -1,21 +1,5 @@
+import { revalidatePath, revalidateTag } from 'next/cache.js'
 import { Webhook } from 'standardwebhooks'
-import {
-  CLOUDEVENTS_BATCH_JSON,
-  CLOUDEVENTS_JSON,
-  CacheConfigurationError,
-  CacheRequestError,
-  CacheSchemaError,
-  CacheSourceError,
-  CloudEventParseError,
-  matchesEventSelector,
-  parseCloudEvents,
-  validateStandardSchema,
-  type CloudEvent,
-  type EventSelector,
-  type Operation,
-  type RevalidationResource,
-} from '../../core/index.js'
-import { assertTagValue, pathValueProblem } from './param-values.js'
 import {
   assertLimit,
   DEFAULT_MAX_BODY_BYTES,
@@ -23,455 +7,92 @@ import {
   MAX_BODY_BYTES_CEILING,
   MAX_EVENT_ITEMS_CEILING,
 } from '../../core/event-limits.js'
-import { buildPathDefs, buildTagDefs } from './registry-builders.js'
-import type { PathTemplate, TagTemplate } from './host-types.js'
+import {
+  CacheConfigurationError,
+  CacheRequestError,
+  CacheSchemaError,
+  CacheSourceError,
+  CLOUDEVENTS_BATCH_JSON,
+  CLOUDEVENTS_JSON,
+  type CloudEvent,
+  CloudEventParseError,
+  parseCloudEvents,
+  validateStandardSchema,
+} from '../../core/index.js'
+import {
+  type ResourceChangeV1,
+  resourceChangeV1DataSchema,
+  resourceChangeV1DataSchemaUri,
+} from '../../core/resource-changed-schema.js'
 import { getTagTemplateMeta, type TemplateMetaCarrier } from './compile-tag-template.js'
-import { PATH_SYMBOL, TAG_SYMBOL, type PathReference, type TagReference } from './host-types.js'
-import type {
-  DefineRevalidationInput,
-  DefinedRevalidation,
-  EventSchemas,
-  ExecutorMap,
-  RuleHelpers,
-  SchemaMap,
-  EventOutput,
+import {
+  CACHE_DEFINITION,
+  type CacheDefinition,
+  type CacheInvalidationHandlerOptions,
+  type CacheInvalidationRuleContext,
+  type CacheInvalidationRuleResult,
+  type CacheProfile,
+  type ExecutorMap,
+  type SchemaMap,
 } from './consumer-types.js'
-// Node ESM resolves this Next.js entry through its explicit `.js` export.
-import { revalidatePath, revalidateTag } from 'next/cache.js'
+import {
+  PATH_SCOPE_SYMBOL,
+  PATH_SYMBOL,
+  type PathReference,
+  type PathTemplate,
+  TAG_SYMBOL,
+  type TagReference,
+  type TagTemplate,
+} from './host-types.js'
+import { assertPathValue, assertTagValue, pathValueProblem } from './param-values.js'
+import { isCacheProfile } from './profile.js'
 
-type CacheProfile = string | { expire: number }
-type TagResult = TagReference | string | readonly [TagReference | string, CacheProfile?]
-type PathResult = PathReference | string | readonly [PathReference | string, 'page' | 'layout']
-type RuleResult = {
-  tags?: readonly TagResult[]
-  paths?: readonly PathResult[]
-  profile?: CacheProfile
-  operations?: readonly { layer: string; value: unknown }[]
-}
-type RuleContext<TData = unknown> = {
-  event: CloudEvent<TData>
-  data: TData
-  operation?: Operation
-  resource?: RevalidationResource
-  affected: readonly { operation: Operation; resource: RevalidationResource }[]
-  tags: Record<string, (...args: never[]) => string>
-  paths: Record<string, (...args: never[]) => string>
-}
-type Resolver = (context: RuleContext) => RuleResult | null | undefined
-type DeclarativeRule =
-  | readonly TagReference[]
-  | {
-      tags?: readonly TagReference[]
-      paths?: readonly PathReference[]
-      profile?: CacheProfile
-    }
-type RuleAction = DeclarativeRule | Resolver
-type CompiledRule = {
-  readonly [COMPILED_RULE]: true
-  resourceKeys?: readonly string[]
-  selector?: EventSelector
-  action: RuleAction
-}
-const DEFAULT_BODY_TIMEOUT_MS = 15_000
-const MAX_BODY_TIMEOUT_MS = 60_000
-const DEFAULT_MAX_OPERATIONS = 1000
-const MAX_OPERATIONS_CEILING = 10_000
-const DEFAULT_EXECUTION_TIMEOUT_MS = 15_000
-const MAX_EXECUTION_TIMEOUT_MS = 60_000
-type CustomOperation = { layer: string; value: unknown }
-type CacheOperation =
+type Data = Record<string, unknown>
+type CacheOp =
   | { kind: 'tag'; value: string; profile: CacheProfile }
   | { kind: 'path'; value: string; type?: 'page' | 'layout' }
-type RulePlan<TData = unknown> = {
-  context: RuleContext<TData>
-  custom: readonly CustomOperation[]
-  cache: readonly CacheOperation[]
-  diagnostics: readonly string[]
-}
-type ExecutionResult = {
+type CustomOp = { layer: string; value: unknown }
+type Result = {
   layer: string
   operation: string
   status: 'success' | 'failed' | 'skipped'
   error?: { code: string; message: string }
 }
-
-export type NextRuntimeConfig<
-  TTags extends Record<string, TagTemplate> = Record<never, never>,
-  TPaths extends Record<string, PathTemplate> = Record<never, never>,
-  TSchemas extends SchemaMap = SchemaMap,
-  TExecutors extends ExecutorMap<EventOutput<TSchemas>> = ExecutorMap<EventOutput<TSchemas>>,
-> = Omit<DefineRevalidationInput<TTags, TPaths, TSchemas, TExecutors>, 'schemas'> & {
+type Plan = { event: CloudEvent; data: unknown; custom: CustomOp[]; cache: CacheOp[] }
+class SourceAuthorizationError extends Error {}
+type RuleValue =
+  | readonly unknown[]
+  | { tags?: readonly unknown[]; paths?: readonly unknown[]; operations?: readonly unknown[] }
+  | ((
+      context: CacheInvalidationRuleContext<
+        unknown,
+        Record<string, TagTemplate>,
+        Record<string, PathTemplate>
+      >,
+    ) =>
+      | CacheInvalidationRuleResult<Record<string, TagTemplate>, Record<string, PathTemplate>>
+      | null
+      | undefined)
+type RuntimeConfig = {
+  tags: Readonly<Record<string, (...args: never[]) => string>>
+  paths: Readonly<Record<string, (...args: never[]) => string>>
+  tagHelpers: unknown
+  pathHelpers: unknown
   schemas: SchemaMap
+  rules: Readonly<Record<string, RuleValue>>
+  profile?: CacheProfile
+  execute?: ExecutorMap
+}
+
+const withEventData = (event: CloudEvent, data: unknown): CloudEvent => {
+  const { data_base64: _dataBase64, ...attributes } = event
+  return { ...attributes, data } as CloudEvent
 }
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value)
-
-const isCacheProfile = (value: unknown): value is CacheProfile =>
-  typeof value === 'string'
-    ? value.length > 0
-    : isRecord(value) &&
-      Object.keys(value).every((key) => key === 'expire') &&
-      typeof value.expire === 'number' &&
-      Number.isFinite(value.expire) &&
-      value.expire >= 0
-
 const asList = <T>(value: T | readonly T[] | undefined): readonly T[] =>
   value === undefined ? [] : Array.isArray(value) ? value : [value as T]
-
-const COMPILED_RULE = Symbol('compiled revalidation rule')
-
-type CompiledRuleValue = CompiledRule & { readonly [COMPILED_RULE]: true }
-
-const isCompiledRule = (value: unknown): value is CompiledRuleValue =>
-  isRecord(value) && Reflect.get(value, COMPILED_RULE) === true
-
-const isTagReference = (value: unknown): value is TagReference =>
-  typeof value === 'function' && TAG_SYMBOL in value
-
-const isPathReference = (value: unknown): value is PathReference =>
-  typeof value === 'function' && PATH_SYMBOL in value
-
-const assertReference = (
-  value: unknown,
-  kind: 'tag' | 'path',
-  tags: Readonly<Record<string, TagReference>>,
-  paths: Readonly<Record<string, PathReference>>,
-): void => {
-  if (kind === 'tag') {
-    if (!isTagReference(value)) {
-      throw new CacheConfigurationError('Declarative tag rules must use tag references')
-    }
-    const id = value[TAG_SYMBOL]
-    if (!id || tags[id] !== value) {
-      throw new CacheConfigurationError('Declarative tag reference is not from this configuration')
-    }
-    return
-  }
-  if (!isPathReference(value)) {
-    throw new CacheConfigurationError('Declarative path rules must use path references')
-  }
-  const id = value[PATH_SYMBOL]
-  if (!id || paths[id] !== value) {
-    throw new CacheConfigurationError('Declarative path reference is not from this configuration')
-  }
-}
-
-const validateDeclarativeRule: (
-  action: unknown,
-  tags: Readonly<Record<string, TagReference>>,
-  paths: Readonly<Record<string, PathReference>>,
-) => void = (
-  action: unknown,
-  tags: Readonly<Record<string, TagReference>>,
-  paths: Readonly<Record<string, PathReference>>,
-): void => {
-  const tagValues = Array.isArray(action)
-    ? action
-    : isRecord(action) && action.tags !== undefined
-      ? action.tags
-      : []
-  const pathValues =
-    !Array.isArray(action) && isRecord(action) && action.paths !== undefined ? action.paths : []
-  if (!Array.isArray(tagValues) || !Array.isArray(pathValues)) {
-    throw new CacheConfigurationError('Declarative rules require tag and path arrays')
-  }
-  if (!Array.isArray(action)) {
-    if (!isRecord(action) || !('tags' in action || 'paths' in action || 'profile' in action)) {
-      throw new CacheConfigurationError('Invalid declarative rule')
-    }
-    if ('profile' in action && action.profile !== undefined) {
-      if (!isCacheProfile(action.profile)) {
-        throw new CacheConfigurationError('Invalid declarative cache profile')
-      }
-    }
-  }
-  for (const value of tagValues) {
-    const reference = Array.isArray(value) ? value[0] : value
-    if (
-      (Array.isArray(value) &&
-        (value.length < 1 ||
-          value.length > 2 ||
-          (value[1] !== undefined && !isCacheProfile(value[1])))) ||
-      !isTagReference(reference)
-    ) {
-      throw new CacheConfigurationError('Declarative tag rules must use tag references')
-    }
-    assertReference(reference, 'tag', tags, paths)
-  }
-  for (const value of pathValues) {
-    const reference = Array.isArray(value) ? value[0] : value
-    if (
-      (Array.isArray(value) &&
-        (value.length !== 2 || (value[1] !== 'page' && value[1] !== 'layout'))) ||
-      !isPathReference(reference)
-    ) {
-      throw new CacheConfigurationError('Declarative path rules must use path references')
-    }
-    assertReference(reference, 'path', tags, paths)
-    if (Array.isArray(value)) {
-      const meta = getTagTemplateMeta(reference as TemplateMetaCarrier)
-      if (meta?.keys.length) {
-        throw new CacheConfigurationError('Scoped declarative paths must not contain parameters')
-      }
-    }
-  }
-}
-
-const declarativeResult = (action: DeclarativeRule): RuleResult => {
-  if (Array.isArray(action)) return { tags: [...(action as readonly TagReference[])] }
-  return action as Exclude<DeclarativeRule, readonly TagReference[]>
-}
-
-const normalizeRules = (
-  rules: unknown,
-  on: (
-    selectorOrKeys: EventSelector | string | readonly string[],
-    action: unknown,
-  ) => CompiledRuleValue,
-  tags: Readonly<Record<string, TagReference>>,
-  paths: Readonly<Record<string, PathReference>>,
-): CompiledRuleValue[] => {
-  const output: CompiledRuleValue[] = []
-  const addMapping = (mapping: unknown) => {
-    if (!isRecord(mapping))
-      throw new CacheConfigurationError('Rules must be a resource-key mapping')
-    for (const [key, action] of Object.entries(mapping)) {
-      if (!key) throw new CacheConfigurationError('Resource rule keys must not be empty')
-      validateDeclarativeRule(action, tags, paths)
-      output.push(on(key, action))
-    }
-  }
-  for (const rule of Array.isArray(rules) ? rules : [rules]) {
-    if (isCompiledRule(rule)) {
-      if (typeof rule.action === 'function') output.push(rule)
-      else {
-        validateDeclarativeRule(rule.action, tags, paths)
-        output.push(rule)
-      }
-    } else {
-      addMapping(rule)
-    }
-  }
-  return output
-}
-
-const isOperation = (value: unknown): value is Operation =>
-  value === 'create' || value === 'update' || value === 'delete'
-
-const getAffected = (
-  event: CloudEvent,
-  requireCanonical: boolean,
-): { operation: Operation; resource: RevalidationResource }[] => {
-  const data = event.data
-  if (!isRecord(data) || !Array.isArray(data.affected)) {
-    if (requireCanonical) {
-      throw new CacheSchemaError('Resource-key rules require canonical affected resources')
-    }
-    return []
-  }
-  const affected: { operation: Operation; resource: RevalidationResource }[] = []
-  for (const item of data.affected) {
-    if (
-      !isRecord(item) ||
-      !isOperation(item.operation) ||
-      !isRecord(item.resource) ||
-      typeof item.resource.type !== 'string' ||
-      item.resource.type.length === 0
-    ) {
-      if (requireCanonical) {
-        throw new CacheSchemaError('Resource-key rules require canonical affected resources')
-      }
-      continue
-    }
-    const resource = item.resource
-    if (resource.name !== undefined && (typeof resource.name !== 'string' || !resource.name)) {
-      if (requireCanonical) {
-        throw new CacheSchemaError('Resource-key rules require non-empty resource names')
-      }
-      continue
-    }
-    if (requireCanonical && resource.name?.includes('.')) {
-      throw new CacheSchemaError('Ambiguous resource names require a structured on() selector')
-    }
-    affected.push({
-      operation: item.operation,
-      resource: resource as RevalidationResource,
-    })
-  }
-  return affected
-}
-
-const canonicalResourceKey = (resource: RevalidationResource): string =>
-  resource.name === undefined ? resource.type : `${resource.type}.${resource.name}`
-
-const parseTagProfile = (profile: CacheProfile | undefined): CacheProfile =>
-  profile ?? { expire: 0 }
-
-const paramsFromResource = (resource: RevalidationResource): Record<string, string | undefined> => {
-  const params: Record<string, string | undefined> = Object.create(null)
-  if (resource.identifiers) {
-    for (const [key, value] of Object.entries(resource.identifiers)) params[key] = value
-  }
-  params.id = resource.id
-  params.locale = resource.locale
-  params.slug = resource.slug ?? resource.identifiers?.slug
-  return params
-}
-
-const renderReference = (
-  reference: TagReference | PathReference,
-  kind: 'tag' | 'path',
-  resource: RevalidationResource,
-  tags: Readonly<Record<string, TagReference>>,
-  paths: Readonly<Record<string, PathReference>>,
-): { value?: string; missing?: readonly string[] } => {
-  assertReference(reference, kind, tags, paths)
-  const meta = getTagTemplateMeta(reference as TemplateMetaCarrier)
-  if (!meta) throw new CacheConfigurationError(`Invalid ${kind} template reference`)
-  const params = paramsFromResource(resource)
-  const missing = meta.keys.filter((key) => params[key] === undefined || params[key] === '')
-  if (missing.length) return { missing }
-  if (kind === 'tag') {
-    for (const key of meta.keys) {
-      const value = params[key]
-      if (value !== undefined) assertTagValue(key, value)
-    }
-  }
-  if (kind === 'path') {
-    for (const key of meta.keys) {
-      const value = params[key]
-      if (value === undefined) continue
-      const problem = pathValueProblem(value)
-      if (problem) {
-        throw new CacheSchemaError(`Invalid path parameter "${key}": ${problem}`)
-      }
-    }
-  }
-  const value = meta.render(params)
-  if (value === null) return { missing: meta.keys }
-  return { value }
-}
-
-const concreteCacheOperations = (
-  result: RuleResult,
-  resources: readonly { operation: Operation; resource: RevalidationResource }[],
-  tags: Readonly<Record<string, TagReference>>,
-  paths: Readonly<Record<string, PathReference>>,
-  defaultProfile: CacheProfile | undefined,
-  maxOperations: number,
-): { cache: CacheOperation[]; diagnostics: string[]; planned: number } => {
-  const cache: CacheOperation[] = []
-  const diagnostics: string[] = []
-  let planned = 0
-  const countCandidate = () => {
-    if (planned >= maxOperations) {
-      throw new CacheSourceError(`Too many operations (max ${maxOperations})`)
-    }
-    planned += 1
-  }
-  const add = (operation: CacheOperation) => {
-    cache.push(operation)
-  }
-  const candidates = resources.length ? resources : [undefined]
-  const tagValues = asList(result.tags)
-  const pathValues = asList(result.paths)
-
-  for (const item of tagValues) {
-    if (
-      !item ||
-      (Array.isArray(item)
-        ? item.length < 1 ||
-          item.length > 2 ||
-          (typeof item[0] !== 'string' && !isTagReference(item[0]))
-        : typeof item !== 'string' && !isTagReference(item))
-    ) {
-      throw new CacheSchemaError('Invalid Next.js cache tag')
-    }
-    const raw: unknown = Array.isArray(item) ? item[0] : item
-    const profile: unknown = Array.isArray(item) ? item[1] : undefined
-    const inheritedProfile =
-      profile !== undefined
-        ? profile
-        : result.profile !== undefined
-          ? result.profile
-          : defaultProfile
-    if (inheritedProfile !== undefined && !isCacheProfile(inheritedProfile)) {
-      throw new CacheSchemaError('Invalid Next.js cache profile')
-    }
-    const effectiveProfile = parseTagProfile(inheritedProfile as CacheProfile | undefined)
-    for (const candidate of isTagReference(raw) ? candidates : [undefined]) {
-      countCandidate()
-      let value: string | undefined
-      if (isTagReference(raw)) {
-        if (!candidate) {
-          diagnostics.push('Tag reference requires an affected resource')
-          continue
-        }
-        const rendered = renderReference(raw, 'tag', candidate.resource, tags, paths)
-        value = rendered.value
-        if (rendered.missing) {
-          diagnostics.push(`Tag template is missing parameter(s): ${rendered.missing.join(', ')}`)
-          continue
-        }
-      } else if (typeof raw === 'string') {
-        value = raw
-      }
-      if (
-        typeof effectiveProfile === 'string'
-          ? !effectiveProfile
-          : effectiveProfile.expire !== undefined &&
-            (!Number.isFinite(effectiveProfile.expire) || effectiveProfile.expire < 0)
-      ) {
-        throw new CacheSchemaError('Invalid Next.js cache profile')
-      }
-      if (!value || value.length > 256) {
-        throw new CacheSchemaError('Invalid Next.js cache tag')
-      }
-      add({ kind: 'tag', value, profile: effectiveProfile })
-    }
-  }
-
-  for (const item of pathValues) {
-    if (
-      !item ||
-      (Array.isArray(item)
-        ? item.length !== 2 || (typeof item[0] !== 'string' && !isPathReference(item[0]))
-        : typeof item !== 'string' && !isPathReference(item))
-    ) {
-      throw new CacheSchemaError('Invalid Next.js cache path')
-    }
-    const raw: unknown = Array.isArray(item) ? item[0] : item
-    const type: unknown = Array.isArray(item) ? item[1] : undefined
-    if (type !== undefined && type !== 'page' && type !== 'layout') {
-      throw new CacheSchemaError('Invalid Next.js cache path type')
-    }
-    for (const candidate of isPathReference(raw) ? candidates : [undefined]) {
-      countCandidate()
-      let value: string | undefined
-      if (isPathReference(raw)) {
-        if (!candidate) {
-          diagnostics.push('Path reference requires an affected resource')
-          continue
-        }
-        const rendered = renderReference(raw, 'path', candidate.resource, tags, paths)
-        value = rendered.value
-        if (rendered.missing) {
-          diagnostics.push(`Path template is missing parameter(s): ${rendered.missing.join(', ')}`)
-          continue
-        }
-      } else if (typeof raw === 'string') {
-        value = raw
-      }
-      if (!value || value.length > 1024 || !value.startsWith('/')) {
-        throw new CacheSchemaError('Invalid Next.js cache path')
-      }
-      add({ kind: 'path', value, type })
-    }
-  }
-  return { cache, diagnostics, planned }
-}
-
 const readRawBody = async (
   request: Request,
   maxBytes: number,
@@ -483,30 +104,30 @@ const readRawBody = async (
   const reader = request.body.getReader()
   const chunks: Uint8Array[] = []
   let size = 0
-  let timeoutHandle: ReturnType<typeof setTimeout>
-  let rejectTimeout: (error: Error) => void = () => {}
+  let timeout: ReturnType<typeof setTimeout>
   let timedOut = false
-  const timeout = new Promise<never>((_, reject) => {
+  let rejectTimeout: (error: Error) => void = () => {}
+  const timeoutPromise = new Promise<never>((_, reject) => {
     rejectTimeout = reject
-    timeoutHandle = setTimeout(() => {
-      timedOut = true
-      rejectTimeout(new CacheSourceError('Request body timed out'))
-      void reader.cancel().catch(() => undefined)
-    }, timeoutMs)
   })
+  timeout = setTimeout(() => {
+    timedOut = true
+    rejectTimeout(new CacheSourceError('Request body timed out'))
+    void reader.cancel().catch(() => undefined)
+  }, timeoutMs)
   try {
     while (true) {
-      const { done, value } = await Promise.race([reader.read(), timeout])
-      if (done) break
-      size += value.byteLength
+      const next = await Promise.race([reader.read(), timeoutPromise])
+      if (next.done) break
+      size += next.value.byteLength
       if (size > maxBytes) {
         void reader.cancel().catch(() => undefined)
         throw new CacheSourceError('Request body too large')
       }
-      chunks.push(value)
+      chunks.push(next.value)
     }
   } finally {
-    clearTimeout(timeoutHandle!)
+    clearTimeout(timeout!)
     if (!timedOut) reader.releaseLock()
   }
   const body = new Uint8Array(size)
@@ -518,138 +139,392 @@ const readRawBody = async (
   return body
 }
 
-const verifyWebhook = (request: Request, body: Uint8Array, secret: string): string => {
-  const id = request.headers.get('webhook-id') ?? ''
-  const timestamp = request.headers.get('webhook-timestamp') ?? ''
-  const signature = request.headers.get('webhook-signature') ?? ''
-  if (
-    !id ||
-    !/^\d+$/.test(timestamp) ||
-    !/^v1,[A-Za-z0-9+/]+={0,2}(?: v1,[A-Za-z0-9+/]+={0,2})*$/.test(signature)
-  ) {
-    throw new CacheRequestError('Invalid webhook headers')
-  }
-  try {
-    new Webhook(secret).verify(
-      body,
-      {
-        'webhook-id': id,
-        'webhook-timestamp': timestamp,
-        'webhook-signature': signature,
-      },
-      { jsonParse: false },
-    )
-  } catch {
-    throw new CacheRequestError('Invalid webhook signature or timestamp')
-  }
-  return id
+const json = (value: unknown): string => {
+  if (Array.isArray(value)) return `[${value.map(json).join(',')}]`
+  if (isRecord(value))
+    return `{${Object.keys(value)
+      .sort()
+      .map((key) => `${JSON.stringify(key)}:${json(value[key])}`)
+      .join(',')}}`
+  return JSON.stringify(value)
 }
 
-const response = (status: number, body: unknown, requestId?: string): Response =>
+const response = (status: number, body: unknown, requestId: string): Response =>
   new Response(JSON.stringify(body), {
     status,
-    headers: {
-      'Content-Type': 'application/json',
-      ...(requestId ? { 'X-Cache-Request-Id': requestId } : {}),
-    },
+    headers: { 'Content-Type': 'application/json', 'X-Cache-Request-Id': requestId },
   })
 
-export const createRevalidationPostHandler = <
-  TTags extends Record<string, TagTemplate>,
-  TPaths extends Record<string, PathTemplate>,
-  TSchemas extends SchemaMap,
-  TExecutors extends ExecutorMap<EventOutput<TSchemas>>,
->(
-  config: NextRuntimeConfig<TTags, TPaths, TSchemas, TExecutors>,
-): DefinedRevalidation<TTags, TPaths> => {
-  const maxBodyBytes = assertLimit(
-    'maxBodyBytes',
-    config.maxBodyBytes ?? DEFAULT_MAX_BODY_BYTES,
-    MAX_BODY_BYTES_CEILING,
-  )
-  const bodyTimeoutMs = assertLimit(
-    'bodyTimeoutMs',
-    config.bodyTimeoutMs ?? DEFAULT_BODY_TIMEOUT_MS,
-    MAX_BODY_TIMEOUT_MS,
-  )
-  const maxOperations = assertLimit(
-    'maxOperations',
-    config.maxOperations ?? DEFAULT_MAX_OPERATIONS,
-    MAX_OPERATIONS_CEILING,
-  )
-  const executionTimeoutMs = assertLimit(
-    'executionTimeoutMs',
-    config.executionTimeoutMs ?? DEFAULT_EXECUTION_TIMEOUT_MS,
-    MAX_EXECUTION_TIMEOUT_MS,
-  )
-  const maxEvents = assertLimit(
-    'maxEvents',
-    config.maxEvents ?? DEFAULT_MAX_EVENT_ITEMS,
-    MAX_EVENT_ITEMS_CEILING,
-  )
-  const tags = buildTagDefs<TTags>(config.tags ?? ({} as TTags))
-  const paths = buildPathDefs<TPaths>(config.paths ?? ({} as TPaths))
+const buildParams = (data: Data): Record<string, string | undefined> => {
+  const params: Record<string, string | undefined> = Object.create(null)
+  for (const [key, value] of Object.entries(data))
+    if (typeof value === 'string') params[key] = value
+  if (typeof data.id === 'number' && Number.isFinite(data.id)) params.id = String(data.id)
+  return params
+}
+
+const resolveReference = (
+  reference: TagReference | PathReference,
+  data: Data,
+  kind: 'tag' | 'path',
+  tags: RuntimeConfig['tags'],
+  paths: RuntimeConfig['paths'],
+): { value: string; scope?: 'page' | 'layout' } => {
+  const symbols = kind === 'tag' ? tags : paths
+  const symbol = kind === 'tag' ? TAG_SYMBOL : PATH_SYMBOL
   if (
-    config.allowedSources?.some((source) => {
+    typeof reference !== 'function' ||
+    !(symbol in reference) ||
+    symbols[reference[symbol] as string] !== reference
+  )
+    throw new CacheSchemaError(`Invalid ${kind} reference`)
+  const scope =
+    kind === 'path'
+      ? (reference as PathReference & { [PATH_SCOPE_SYMBOL]?: 'page' | 'layout' })[
+          PATH_SCOPE_SYMBOL
+        ]
+      : undefined
+  if (scope) return { value: (reference as () => string)(), scope }
+  const meta = getTagTemplateMeta(reference as TemplateMetaCarrier)
+  if (!meta) throw new CacheSchemaError(`Invalid ${kind} reference`)
+  const params = buildParams(data)
+  for (const key of meta.keys) {
+    const value = params[key]
+    if (value === undefined || value === '')
+      throw new CacheSchemaError(`Missing required ${kind} parameter "${key}"`)
+    if (kind === 'tag') assertTagValue(key, value)
+    else assertPathValue(key, value)
+  }
+  const value = meta.render(params)
+  if (!value) throw new CacheSchemaError(`Missing required ${kind} parameter`)
+  return { value }
+}
+
+type NormalizedRule = {
+  tags: Array<{ reference: unknown; profile?: CacheProfile }>
+  paths: unknown[]
+  operations: readonly unknown[]
+}
+
+const normalizeRule = (action: unknown): NormalizedRule => {
+  if (Array.isArray(action)) {
+    const tags: NormalizedRule['tags'] = []
+    const paths: unknown[] = []
+    for (const item of action) {
+      if (Array.isArray(item) && item.length === 2 && Array.isArray(item[1])) {
+        if (!isCacheProfile(item[0]) || item[1].length === 0)
+          throw new CacheSchemaError('Invalid Next.js tag profile group')
+        for (const reference of item[1]) tags.push({ reference, profile: item[0] })
+      } else if (typeof item === 'function' && PATH_SYMBOL in item) paths.push(item)
+      else tags.push({ reference: item })
+    }
+    return { tags, paths, operations: [] }
+  }
+  if (!isRecord(action)) throw new CacheSchemaError('Invalid cache invalidation rule')
+  for (const key of Object.keys(action))
+    if (key !== 'tags' && key !== 'paths' && key !== 'operations')
+      throw new CacheSchemaError(`Unsupported cache rule property "${key}"`)
+  const tags: NormalizedRule['tags'] = []
+  for (const item of asList(action.tags as readonly unknown[] | undefined)) {
+    if (Array.isArray(item) && item.length === 2 && Array.isArray(item[1])) {
+      if (!isCacheProfile(item[0]) || item[1].length === 0)
+        throw new CacheSchemaError('Invalid Next.js tag profile group')
+      for (const reference of item[1]) tags.push({ reference, profile: item[0] })
+    } else tags.push({ reference: item })
+  }
+  return {
+    tags,
+    paths: asList(action.paths as readonly unknown[] | undefined) as unknown[],
+    operations: asList(action.operations as readonly unknown[] | undefined),
+  }
+}
+
+const renderOperations = (
+  result: unknown,
+  contextData: unknown,
+  config: RuntimeConfig,
+  max: number,
+  allowTemplateParameters = true,
+): { cache: CacheOp[]; custom: CustomOp[] } => {
+  const data = isRecord(contextData) ? contextData : (Object.create(null) as Data)
+  const ops: CacheOp[] = []
+  const custom: CustomOp[] = []
+  const normalized = normalizeRule(result)
+  const defaultProfile = config.profile ?? { expire: 0 }
+  if (!isCacheProfile(defaultProfile)) throw new CacheSchemaError('Invalid Next.js cache profile')
+  for (const operation of normalized.operations) {
+    if (
+      !isRecord(operation) ||
+      typeof operation.layer !== 'string' ||
+      !operation.layer ||
+      !Object.hasOwn(config.execute ?? {}, operation.layer)
+    )
+      throw new CacheConfigurationError('Rule references an unconfigured execution layer')
+    custom.push({ layer: operation.layer, value: operation.value })
+  }
+  for (const item of normalized.tags) {
+    const raw = item.reference
+    const chosen = item.profile ?? defaultProfile
+    if (!isCacheProfile(chosen)) throw new CacheSchemaError('Invalid Next.js cache profile')
+    let value: string
+    if (typeof raw === 'function' && TAG_SYMBOL in raw) {
+      const meta = getTagTemplateMeta(raw as TemplateMetaCarrier)
+      if (!allowTemplateParameters && meta?.keys.length)
+        throw new CacheSchemaError(
+          'Parameterized declarative rules require Resource Change V1; use a programmable rule for custom event data',
+        )
+      value = resolveReference(raw as TagReference, data, 'tag', config.tags, config.paths).value
+    } else if (typeof raw === 'string') value = raw
+    else throw new CacheSchemaError('Invalid Next.js cache tag')
+    if (!value || value.length > 256) throw new CacheSchemaError('Invalid Next.js cache tag')
+    ops.push({ kind: 'tag', value, profile: chosen })
+  }
+  for (const item of normalized.paths) {
+    const raw = Array.isArray(item) ? item[0] : item
+    const override = Array.isArray(item) ? item[1] : undefined
+    if (override !== undefined && override !== 'page' && override !== 'layout')
+      throw new CacheSchemaError('Invalid Next.js cache path scope')
+    let value: string
+    let scope: 'page' | 'layout' | undefined
+    if (typeof raw === 'function' && PATH_SYMBOL in raw) {
+      const meta = getTagTemplateMeta(raw as TemplateMetaCarrier)
+      if (!allowTemplateParameters && meta?.keys.length)
+        throw new CacheSchemaError(
+          'Parameterized declarative rules require Resource Change V1; use a programmable rule for custom event data',
+        )
+      const rendered = resolveReference(
+        raw as PathReference,
+        data,
+        'path',
+        config.tags,
+        config.paths,
+      )
+      value = rendered.value
+      scope = (override as 'page' | 'layout' | undefined) ?? rendered.scope
+    } else if (typeof raw === 'string') value = raw
+    else throw new CacheSchemaError('Invalid Next.js cache path')
+    if (
+      !value.startsWith('/') ||
+      value.length > 1024 ||
+      /[?#\\]/.test(value) ||
+      value.includes('//')
+    )
+      throw new CacheSchemaError('Invalid Next.js cache path')
+    for (const segment of value.split('/').slice(1)) {
+      if (segment === '.' || segment === '..')
+        throw new CacheSchemaError('Invalid Next.js cache path')
+      if (!segment.includes('[') && pathValueProblem(segment))
+        throw new CacheSchemaError('Invalid Next.js cache path')
+    }
+    ops.push({ kind: 'path', value, ...(scope ? { type: scope } : {}) })
+  }
+  if (ops.length + custom.length > max)
+    throw new CacheSourceError(`Too many operations (max ${max})`)
+  return { cache: ops, custom }
+}
+
+const validateChange = async (event: CloudEvent): Promise<ResourceChangeV1 | undefined> => {
+  if (event.dataschema !== resourceChangeV1DataSchemaUri) return undefined
+  try {
+    return (await validateStandardSchema(
+      resourceChangeV1DataSchema,
+      event.data,
+    )) as ResourceChangeV1
+  } catch {
+    throw new CacheSchemaError('Invalid Resource Change V1 data')
+  }
+}
+
+const snapshots = (change: ResourceChangeV1): readonly Data[] =>
+  [change.before, change.after].filter((value): value is Data => value !== null)
+
+const planEvent = async (
+  event: CloudEvent,
+  change: ResourceChangeV1 | undefined,
+  config: RuntimeConfig,
+  max: number,
+): Promise<Plan[]> => {
+  const action = Object.hasOwn(config.rules, event.type)
+    ? (config.rules[event.type] as RuleValue | undefined)
+    : undefined
+  const plans: Plan[] = []
+  const makeContext = <T>(data: T) => ({
+    event: event as CloudEvent<T>,
+    data,
+    tags: config.tagHelpers as CacheInvalidationRuleContext<
+      T,
+      Record<string, TagTemplate>,
+      Record<string, PathTemplate>
+    >['tags'],
+    paths: config.pathHelpers as CacheInvalidationRuleContext<
+      T,
+      Record<string, TagTemplate>,
+      Record<string, PathTemplate>
+    >['paths'],
+  })
+  if (action !== undefined) {
+    if (typeof action === 'function') {
+      const data = event.data ?? change
+      const result = action(makeContext(data) as never)
+      if (result) {
+        const rendered = renderOperations(
+          result as CacheInvalidationRuleResult<
+            Record<string, TagTemplate>,
+            Record<string, PathTemplate>
+          >,
+          data,
+          config,
+          max,
+        )
+        plans.push({ event, data, ...rendered })
+      }
+    } else if (!change) {
+      const rendered = renderOperations(action, event.data, config, max, false)
+      plans.push({ event, data: event.data, ...rendered })
+    } else {
+      const direct = normalizeRule(action)
+      const primaryData = snapshots(change)
+      if (!primaryData.length) {
+        const onlyStatic = {
+          tags: direct.tags
+            .filter((item) => typeof item.reference !== 'function')
+            .map((item) =>
+              item.profile === undefined ? item.reference : [item.profile, [item.reference]],
+            ),
+          paths: direct.paths.filter(
+            (item) => typeof (Array.isArray(item) ? item[0] : item) !== 'function',
+          ),
+          operations: direct.operations,
+        }
+        if (onlyStatic.tags.length || onlyStatic.paths.length)
+          plans.push({
+            event,
+            data: change,
+            ...renderOperations(onlyStatic as never, {}, config, max),
+          })
+      }
+      for (const data of primaryData)
+        plans.push({ event, data, ...renderOperations(action, data, config, max) })
+    }
+  }
+  if (change) {
+    for (const dependent of change.affected ?? []) {
+      const dependentAction = Object.hasOwn(config.rules, dependent.type)
+        ? (config.rules[dependent.type] as RuleValue | undefined)
+        : undefined
+      if (!dependentAction || typeof dependentAction === 'function') continue
+      const data = dependent.data
+      const ops = renderOperations(dependentAction, data, config, max)
+      plans.push({ event, data, custom: [], cache: ops.cache })
+    }
+  }
+  return plans
+}
+
+const errorStatus = (error: unknown): number =>
+  error instanceof CacheRequestError
+    ? 401
+    : error instanceof SourceAuthorizationError
+      ? 403
+      : error instanceof CloudEventParseError
+        ? 400
+        : error instanceof CacheSourceError
+          ? error.message === 'Request body timed out'
+            ? 408
+            : error.message === 'Request body too large' || error.message.startsWith('Too many')
+              ? 413
+              : 400
+          : error instanceof CacheSchemaError || error instanceof CacheConfigurationError
+            ? 400
+            : 500
+
+const publicError = (status: number): string => {
+  if (status === 401) return 'Unauthorized'
+  if (status === 403) return 'Event source not allowed'
+  if (status === 408) return 'Request timed out'
+  if (status === 413) return 'Request limit exceeded'
+  if (status >= 500) return 'Internal server error'
+  return 'Invalid request'
+}
+
+export const createCacheInvalidationPostHandler = <
+  TTags extends import('./host-types.js').TagDeclarations,
+  TPaths extends import('./host-types.js').PathDeclarations,
+  TSchemas extends SchemaMap,
+  TExecutors extends ExecutorMap,
+>(
+  input: {
+    config: CacheDefinition<TTags, TPaths, TSchemas, TExecutors>
+    secret: string
+  } & CacheInvalidationHandlerOptions,
+): ((request: Request) => Promise<Response>) => {
+  if (typeof input.secret !== 'string' || input.secret.length === 0)
+    throw new CacheConfigurationError('A non-empty webhook secret is required')
+  const state = input.config[CACHE_DEFINITION]
+  const config: RuntimeConfig = {
+    tags: state.tagReferences,
+    paths: state.pathReferences,
+    tagHelpers: input.config.tags,
+    pathHelpers: input.config.paths,
+    schemas: state.schemas,
+    rules: state.rules as never,
+    profile: state.profile,
+    execute: state.execute,
+  }
+  const allowedSources = input.allowedSources
+  if (
+    allowedSources?.some((source) => {
       try {
         return new URL(source).protocol.length === 0
       } catch {
         return true
       }
     })
-  ) {
+  )
     throw new CacheConfigurationError('allowedSources must contain absolute URIs')
-  }
-  const createRule = (
-    selectorOrKeys: EventSelector | string | readonly string[],
-    action: unknown,
-  ): CompiledRuleValue => {
-    const isResourceKey = typeof selectorOrKeys === 'string' || Array.isArray(selectorOrKeys)
-    const resourceKeys =
-      typeof selectorOrKeys === 'string'
-        ? [selectorOrKeys]
-        : Array.isArray(selectorOrKeys)
-          ? selectorOrKeys
-          : undefined
-    const selector = resourceKeys ? undefined : (selectorOrKeys as EventSelector)
-    if (resourceKeys && (!resourceKeys.length || resourceKeys.some((key) => !key))) {
-      throw new CacheConfigurationError('on() resource keys must not be empty')
-    }
-    if (!isResourceKey && (!selector || !isRecord(selector))) {
-      throw new CacheConfigurationError('on() requires a resource key or structured selector')
-    }
-    if (typeof action !== 'function') validateDeclarativeRule(action, tags, paths)
-    return {
-      [COMPILED_RULE]: true,
-      ...(resourceKeys ? { resourceKeys: [...resourceKeys] } : { selector }),
-      action: action as RuleAction,
-    }
-  }
-  const on = createRule as RuleHelpers<
-    EventSchemas<TSchemas>,
-    TTags,
-    TPaths,
-    keyof TExecutors & string
-  >['on']
-  const compiledRules = normalizeRules(config.rules({ tags, paths, on }), createRule, tags, paths)
-  const hasResourceKeyRules = compiledRules.some((rule) => rule.resourceKeys !== undefined)
-  const defaultProfile = config.profile
-
+  const maxBodyBytes = assertLimit(
+    'maxBodyBytes',
+    input.maxBodyBytes ?? DEFAULT_MAX_BODY_BYTES,
+    MAX_BODY_BYTES_CEILING,
+  )
+  const bodyTimeoutMs = assertLimit('bodyTimeoutMs', input.bodyTimeoutMs ?? 15_000, 60_000)
+  const maxEvents = assertLimit(
+    'maxEvents',
+    input.maxEvents ?? DEFAULT_MAX_EVENT_ITEMS,
+    MAX_EVENT_ITEMS_CEILING,
+  )
+  const maxOperations = assertLimit('maxOperations', input.maxOperations ?? 1000, 10_000)
+  const executionTimeoutMs = assertLimit(
+    'executionTimeoutMs',
+    input.executionTimeoutMs ?? 15_000,
+    60_000,
+  )
+  const webhook = new Webhook(input.secret)
   const POST = async (request: Request): Promise<Response> => {
     const requestId = crypto.randomUUID()
     if (request.method !== 'POST') return response(405, { error: 'Method not allowed' }, requestId)
     const contentType = request.headers.get('content-type') ?? ''
-    if (
-      ![CLOUDEVENTS_JSON, CLOUDEVENTS_BATCH_JSON].includes(
-        contentType.split(';', 1)[0]!.trim().toLowerCase(),
-      )
-    ) {
+    const mediaType = contentType.split(';', 1)[0]!.trim().toLowerCase()
+    if (mediaType !== CLOUDEVENTS_JSON && mediaType !== CLOUDEVENTS_BATCH_JSON)
       return response(415, { error: 'Unsupported content type' }, requestId)
-    }
-
+    let webhookId = ''
     try {
       const body = await readRawBody(request, maxBodyBytes, bodyTimeoutMs)
-      const webhookId = verifyWebhook(request, body, config.secret)
+      const id = request.headers.get('webhook-id') ?? ''
+      const timestamp = request.headers.get('webhook-timestamp') ?? ''
+      const signature = request.headers.get('webhook-signature') ?? ''
+      if (!id || !/^\d+$/.test(timestamp) || !signature)
+        throw new CacheRequestError('Invalid webhook headers')
+      try {
+        webhook.verify(
+          body,
+          { 'webhook-id': id, 'webhook-timestamp': timestamp, 'webhook-signature': signature },
+          { jsonParse: false },
+        )
+      } catch {
+        throw new CacheRequestError('Invalid webhook signature or timestamp')
+      }
+      webhookId = id
       let parsed: unknown
       try {
         parsed = JSON.parse(new TextDecoder().decode(body))
@@ -659,228 +534,123 @@ export const createRevalidationPostHandler = <
       const events = parseCloudEvents(parsed, contentType)
       if (events.length > maxEvents)
         throw new CacheSourceError(`Too many events (max ${maxEvents})`)
-
-      const validated: CloudEvent<EventOutput<TSchemas>>[] = await Promise.all(
-        events.map(async (event) => {
-          if (config.allowedSources && !config.allowedSources.includes(event.source)) {
-            throw new CacheSourceError(`Disallowed source: ${event.source}`)
-          }
-          const schema = Object.hasOwn(config.schemas, event.type)
-            ? config.schemas[event.type]
-            : undefined
-          if (!schema) throw new CacheSourceError(`Unknown event type: ${event.type}`)
-          return {
-            ...event,
-            data: (await validateStandardSchema(schema, event.data)) as EventOutput<TSchemas>,
-          }
-        }),
-      )
-      const seenEventIdentities = new Set<string>()
-      const uniqueEvents = validated.filter((event) => {
-        const identity = `${event.source}\u0000${event.id}`
-        if (seenEventIdentities.has(identity)) return false
-        seenEventIdentities.add(identity)
-        return true
-      })
-
-      const plans: RulePlan<EventOutput<TSchemas>>[] = []
-      let plannedOperationCount = 0
-      for (const event of uniqueEvents) {
-        const affected = getAffected(event, hasResourceKeyRules)
-        const context: RuleContext<EventOutput<TSchemas>> = {
-          event,
-          data: event.data,
-          operation:
-            isRecord(event.data) && isOperation(event.data.operation)
-              ? event.data.operation
-              : undefined,
-          resource:
-            isRecord(event.data) && isRecord(event.data.resource)
-              ? (event.data.resource as RevalidationResource)
-              : undefined,
-          affected,
-          tags,
-          paths,
-        }
-        for (const rule of compiledRules) {
-          let matching: typeof affected
-          if (rule.resourceKeys) {
-            const keys = new Set(rule.resourceKeys)
-            matching = affected.filter(({ resource }) => keys.has(canonicalResourceKey(resource)))
-            if (!matching.length) continue
-          } else {
-            if (!rule.selector || !matchesEventSelector(event, rule.selector)) continue
-            matching = rule.selector.affected
-              ? affected.filter(({ operation, resource }) =>
-                  matchesEventSelector(
-                    {
-                      ...event,
-                      data: { operation, resource, affected: [{ operation, resource }] },
-                    },
-                    { affected: rule.selector?.affected },
-                  ),
-                )
-              : affected
-          }
-          const ruleContext = { ...context, affected: matching }
-          const result: RuleResult | null | undefined =
-            typeof rule.action === 'function'
-              ? rule.action(ruleContext)
-              : declarativeResult(rule.action)
-          if (!result) continue
-          if (!isRecord(result)) throw new CacheSchemaError('Invalid revalidation rule result')
-          if (result.operations !== undefined && !Array.isArray(result.operations)) {
-            throw new CacheSchemaError('Rule operations must be an array')
-          }
-          const custom = asList(result.operations as readonly unknown[] | undefined).map(
-            (operation) => {
-              if (
-                !isRecord(operation) ||
-                typeof operation.layer !== 'string' ||
-                !operation.layer ||
-                !Object.hasOwn(config.execute ?? {}, operation.layer)
-              ) {
-                throw new CacheConfigurationError('Rule references an unconfigured execution layer')
-              }
-              return { layer: operation.layer, value: operation.value }
-            },
-          )
-          const referenceResources =
-            matching.length > 0
-              ? matching
-              : context.resource && context.operation
-                ? [{ operation: context.operation, resource: context.resource }]
-                : []
-          const normalized = {
-            tags: asList(result.tags as readonly TagResult[] | undefined),
-            paths: asList(result.paths as readonly PathResult[] | undefined),
-            profile: result.profile as RuleResult['profile'],
-          }
-          const operationBudget = maxOperations - plannedOperationCount - custom.length
-          if (operationBudget < 0) {
-            throw new CacheSourceError(`Too many operations (max ${maxOperations})`)
-          }
-          const { cache, diagnostics, planned } = concreteCacheOperations(
-            normalized,
-            referenceResources,
-            tags,
-            paths,
-            defaultProfile,
-            operationBudget,
-          )
-          plannedOperationCount += custom.length + planned
-          if (plannedOperationCount > maxOperations) {
-            throw new CacheSourceError(`Too many operations (max ${maxOperations})`)
-          }
-          plans.push({ context: ruleContext, custom, cache, diagnostics })
-        }
+      const unique = new Map<string, CloudEvent>()
+      for (const event of events) {
+        if (allowedSources && !allowedSources.includes(event.source))
+          throw new SourceAuthorizationError('Disallowed event source')
+        const key = `${event.source}\0${event.id}`
+        const previous = unique.get(key)
+        if (previous && json(previous) !== json(event))
+          throw new CacheSchemaError('Conflicting CloudEvents share the same source and id')
+        if (!previous) unique.set(key, event)
       }
-
-      const tagProfiles = new Map<string, string>()
-      for (const operation of plans.flatMap((plan) => plan.cache)) {
-        if (operation.kind !== 'tag') continue
-        const profile =
-          typeof operation.profile === 'string'
-            ? operation.profile
-            : JSON.stringify({ expire: operation.profile.expire })
-        const existing = tagProfiles.get(operation.value)
-        if (existing !== undefined && existing !== profile) {
-          throw new CacheSchemaError(
-            `Conflicting Next.js cache profiles for tag "${operation.value}"`,
-          )
+      const plans: Plan[] = []
+      const ignored: string[] = []
+      let operationCount = 0
+      for (let event of unique.values()) {
+        const hasRule = Object.hasOwn(config.rules, event.type)
+        const knownSchema = Object.hasOwn(config.schemas, event.type)
+          ? config.schemas[event.type]
+          : undefined
+        let change = await validateChange(event)
+        if (!hasRule && !change) {
+          ignored.push(event.id)
+          continue
         }
-        tagProfiles.set(operation.value, profile)
+        if (knownSchema)
+          event = withEventData(event, await validateStandardSchema(knownSchema, event.data))
+        if (change) {
+          change = await validateChange(withEventData(event, event.data))
+          event = withEventData(event, change)
+        }
+        const eventPlans = await planEvent(event, change, config, maxOperations - operationCount)
+        if (!eventPlans.length) ignored.push(event.id)
+        for (const plan of eventPlans) operationCount += plan.cache.length + plan.custom.length
+        if (operationCount > maxOperations)
+          throw new CacheSourceError(`Too many operations (max ${maxOperations})`)
+        plans.push(...eventPlans)
       }
-
-      const results: ExecutionResult[] = plans.flatMap((plan) =>
-        plan.diagnostics.map((message) => ({
-          layer: 'next',
-          operation: 'template',
-          status: 'skipped' as const,
-          error: { code: 'MISSING_TEMPLATE_PARAM', message },
-        })),
-      )
+      const profiles = new Map<string, string>()
+      for (const op of plans.flatMap((plan) => plan.cache))
+        if (op.kind === 'tag') {
+          const value = typeof op.profile === 'string' ? op.profile : JSON.stringify(op.profile)
+          const prior = profiles.get(op.value)
+          if (prior !== undefined && prior !== value)
+            throw new CacheSchemaError(`Conflicting cache profiles for tag "${op.value}"`)
+          profiles.set(op.value, value)
+        }
+      const results: Result[] = ignored.map((eventId) => ({
+        layer: 'next',
+        operation: eventId,
+        status: 'skipped',
+        error: { code: 'UNHANDLED_EVENT', message: 'No local rule handles this event type' },
+      }))
+      const eligible: CacheOp[] = []
+      let failed = false
       for (const plan of plans) {
-        for (const message of plan.diagnostics) {
-          config.logger?.warn?.(
-            { requestId, eventId: plan.context.event.id, code: 'MISSING_TEMPLATE_PARAM', message },
-            'cache.template.incomplete',
-          )
-        }
-      }
-      const eligibleCacheOperations: CacheOperation[] = []
-      let failed = plans.some((plan) => plan.diagnostics.length > 0)
-      for (const plan of plans) {
-        let planSucceeded = true
+        let succeeded = true
         for (const [index, operation] of plan.custom.entries()) {
+          const executor = config.execute?.[operation.layer]
           const controller = new AbortController()
-          let timeoutHandle: ReturnType<typeof setTimeout>
-          const timeout = new Promise<never>((_, reject) => {
-            timeoutHandle = setTimeout(() => {
-              reject(new Error('Custom cache execution timed out'))
-              controller.abort()
-            }, executionTimeoutMs)
-          })
+          let timer: ReturnType<typeof setTimeout>
           try {
             await Promise.race([
-              config.execute![operation.layer]!({
-                ...plan.context,
+              executor!({
+                event: plan.event,
+                data: plan.data,
                 value: operation.value,
                 signal: controller.signal,
               }),
-              timeout,
+              new Promise<never>((_, reject) => {
+                timer = setTimeout(() => {
+                  reject(new Error('Custom cache execution timed out'))
+                  controller.abort()
+                }, executionTimeoutMs)
+              }),
             ])
-            results.push({
-              layer: operation.layer,
-              operation: plan.context.event.id,
-              status: 'success',
-            })
+            results.push({ layer: operation.layer, operation: plan.event.id, status: 'success' })
           } catch (error) {
             failed = true
-            planSucceeded = false
+            succeeded = false
+            const timeout = controller.signal.aborted
             results.push({
               layer: operation.layer,
-              operation: plan.context.event.id,
+              operation: plan.event.id,
               status: 'failed',
               error: {
-                code: controller.signal.aborted
-                  ? 'CUSTOM_EXECUTION_TIMEOUT'
-                  : 'CUSTOM_EXECUTION_FAILED',
-                message: controller.signal.aborted
+                code: timeout ? 'CUSTOM_EXECUTION_TIMEOUT' : 'CUSTOM_EXECUTION_FAILED',
+                message: timeout
                   ? 'Custom cache execution timed out'
                   : 'Custom cache execution failed',
               },
             })
-            config.logger?.error?.(
+            for (const skipped of plan.custom.slice(index + 1))
+              results.push({
+                layer: skipped.layer,
+                operation: plan.event.id,
+                status: 'skipped',
+                error: {
+                  code: 'DEPENDENCY_FAILED',
+                  message: 'A preceding custom operation failed',
+                },
+              })
+            input.logger?.error?.(
               {
                 requestId,
                 webhookId,
-                eventId: plan.context.event.id,
-                layer: operation.layer,
+                eventId: plan.event.id,
                 error: error instanceof Error ? error.name : 'UnknownError',
               },
               'cache.layer.failed',
             )
-            for (const skipped of plan.custom.slice(index + 1)) {
-              results.push({
-                layer: skipped.layer,
-                operation: plan.context.event.id,
-                status: 'skipped',
-                error: {
-                  code: 'DEPENDENCY_FAILED',
-                  message: 'A preceding custom operation for this rule failed',
-                },
-              })
-            }
             break
           } finally {
-            clearTimeout(timeoutHandle!)
+            clearTimeout(timer!)
           }
         }
-        if (planSucceeded) {
-          eligibleCacheOperations.push(...plan.cache)
-        } else {
-          for (const operation of plan.cache) {
+        if (succeeded) eligible.push(...plan.cache)
+        else
+          for (const operation of plan.cache)
             results.push({
               layer: 'next',
               operation: operation.kind,
@@ -890,86 +660,43 @@ export const createRevalidationPostHandler = <
                 message: 'A custom operation for this rule failed',
               },
             })
-          }
-        }
       }
-
-      const seen = new Set<string>()
-      const unique = eligibleCacheOperations.filter((item) => {
-        const key = JSON.stringify(item)
-        if (seen.has(key)) return false
-        seen.add(key)
-        return true
-      })
-      for (const item of unique) {
+      const dedup = new Map<string, CacheOp>()
+      for (const operation of eligible) dedup.set(JSON.stringify(operation), operation)
+      for (const operation of dedup.values()) {
         try {
-          if (item.kind === 'tag') await revalidateTag(item.value, item.profile)
-          else {
-            const type = item.type
-            if (type) await revalidatePath(item.value, type)
-            else await revalidatePath(item.value)
-          }
-          results.push({ layer: 'next', operation: item.kind, status: 'success' })
+          if (operation.kind === 'tag') await revalidateTag(operation.value, operation.profile)
+          else if (operation.type) await revalidatePath(operation.value, operation.type)
+          else await revalidatePath(operation.value)
+          results.push({ layer: 'next', operation: operation.kind, status: 'success' })
         } catch (error) {
           failed = true
           results.push({
             layer: 'next',
-            operation: item.kind,
+            operation: operation.kind,
             status: 'failed',
             error: { code: 'CACHE_OPERATION_FAILED', message: 'Next.js cache operation failed' },
           })
-          config.logger?.error?.(
-            {
-              requestId,
-              webhookId,
-              error: error instanceof Error ? error.name : 'UnknownError',
-            },
+          input.logger?.error?.(
+            { requestId, webhookId, error: error instanceof Error ? error.name : 'UnknownError' },
             'cache.operation.failed',
           )
         }
       }
       return response(failed ? 500 : 200, { requestId, results }, requestId)
     } catch (error) {
-      const status =
-        error instanceof CacheRequestError
-          ? 401
-          : error instanceof CloudEventParseError
-            ? 400
-            : error instanceof CacheSourceError
-              ? error.message === 'Request body timed out'
-                ? 408
-                : error.message === 'Request body too large' ||
-                    error.message.startsWith('Too many events') ||
-                    error.message.startsWith('Too many operations')
-                  ? 413
-                  : 400
-              : error instanceof CacheSchemaError
-                ? 400
-                : 500
-      config.logger?.error?.(
+      const status = errorStatus(error)
+      input.logger?.error?.(
         {
           requestId,
           status,
+          webhookId,
           error: error instanceof Error ? error.name : 'UnknownError',
         },
         'cache.request.failed',
       )
-      return response(
-        status,
-        {
-          error:
-            status >= 500
-              ? 'Internal server error'
-              : status === 408
-                ? 'Request body timed out'
-                : error instanceof Error
-                  ? error.message
-                  : 'Request failed',
-          requestId,
-        },
-        requestId,
-      )
+      return response(status, { requestId, error: publicError(status) }, requestId)
     }
   }
-  return { POST, tags, paths }
+  return POST
 }

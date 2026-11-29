@@ -1,36 +1,34 @@
 # Security
 
-## Authentication and transport
+## Webhook authentication
 
-The HTTP dispatcher signs the exact request body with Standard Webhooks. The Next.js consumer
-verifies the signature and timestamp before parsing CloudEvents or calling cache APIs.
+The HTTP dispatcher signs the exact serialized request body with Standard Webhooks. The Next.js handler verifies the received body and timestamp before parsing CloudEvents or running operations.
 
 - Use HTTPS between producer and consumer.
-- Store secrets in server-side environment variables. Never put them in client bundles.
-- Use Standard Webhooks secrets in `whsec_` base64 form.
-- Keep target URLs trusted. HTTPS validation does not restrict destinations to an application
-  allowlist.
-- Plain HTTP is accepted only for loopback or when `allowInsecure: true` is explicitly set.
-- A captured signed request can be replayed during the Standard Webhooks timestamp tolerance window.
-  Cache invalidation is repeatable, but the consumer does not persist delivery IDs for deduplication.
+- Keep secrets in server-only environment variables. Never expose them in client bundles.
+- Use Standard Webhooks `whsec_`-encoded secrets.
+- Keep target URLs trusted. HTTPS does not provide destination allowlisting.
+- Plain HTTP is limited to loopback unless `allowInsecure: true` is enabled.
+- Captured signed requests can be replayed within the accepted timestamp window. The handler has no persistent replay store.
 
-## Input validation and limits
+`allowedSources` restricts CloudEvents source values after signature verification. It does not identify which holder of a shared signing secret sent a request.
 
-The handler checks the media type, reads a bounded request body, verifies its signature, validates
-the CloudEvents envelope, then validates every event's `data` with its registered Standard Schema
-V1 validator. It runs no cache operations unless the full request passes validation.
+## Input boundaries
 
-The body limit defaults to 256 KiB; the event limit defaults to 100. Both limits have hard ceilings.
-The handler bounds generated tags to 256 characters and generated paths to 1024 characters, and
-requires paths to start with `/`. See [consumer configuration](consumers/next.md#validation-and-limits).
+The handler checks the content type and bounded request body, verifies the signature, parses the CloudEvents envelope, authorizes sources, validates relevant local schemas, and preflights operations before side effects.
 
-## Logging and secrets
+Default limits are 256 KiB per body and 100 events per request. Generated tags are limited to Next.js's 256-character constraint. Paths must be valid rooted paths within the configured path length limit. See the [Next.js consumer guide](consumers/next.md).
 
-Do not log webhook secrets, signatures, raw request bodies, or event data that may contain
-confidential content. The built-in handler logs request identifiers, operation outcomes, and error
-names rather than raw errors.
+Schemas are resolved from local configuration. The handler never downloads a schema based on an incoming `dataschema` URI. Unknown data stays unknown unless a local Standard Schema V1 validator accepts it.
 
-## Scope
+## Payload snapshots
 
-The package does not provide rate limiting, a persistent delivery queue, destination allowlisting,
-or durable replay protection. Apply platform controls when your deployment requires them.
+Payload hook documents can contain hidden or privileged fields. The producer reads snapshots through Payload's normal access control and field visibility, with relation depth zero. It does not fall back to raw hook documents if safe reads fail. Projection reduces fields only after public-state comparison; it is not an access-control mechanism.
+
+Treat event data and logs as potentially sensitive. Do not include secrets, credentials, or private application fields in public snapshots.
+
+## Logging and deployment controls
+
+Do not log webhook secrets, signatures, raw request bodies, or confidential event content. The built-in handler logs request identifiers, statuses, outcomes, and error names. HTTP responses use sanitized error messages.
+
+The package does not provide rate limiting, destination allowlisting, a durable queue, or replay storage. Apply infrastructure controls when the deployment requires them.
