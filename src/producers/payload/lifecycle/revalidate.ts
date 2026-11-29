@@ -54,6 +54,9 @@ const resourceType = (args: RevalidateArgs): 'collection' | 'global' =>
 const resourceSlug = (args: RevalidateArgs): string =>
   'collection' in args ? args.collection.slug : args.global.slug
 
+const resourceId = (args: RevalidateArgs): string | number | undefined =>
+  'collection' in args ? ('id' in args ? args.id : args.doc?.id) : undefined
+
 const addRepresentationFields = (
   snapshot: PublicSnapshot,
   args: RevalidateArgs,
@@ -90,7 +93,7 @@ const previousSnapshot = (
     args.req,
     resourceType(args),
     resourceSlug(args),
-    'id' in args ? args.id : args.doc?.id,
+    resourceId(args),
     locale,
   )
 
@@ -215,7 +218,7 @@ const run = async (
     logger,
     dispatcher,
   })
-  clearPublicBefore(req, type, slug, 'id' in args ? args.id : doc?.id, locales)
+  clearPublicBefore(req, type, slug, resourceId(args), locales)
 }
 
 export const runRevalidationHookFailOpen = async (
@@ -232,8 +235,13 @@ export const runRevalidationHookFailOpen = async (
       'build',
     )
   } finally {
-    const id = 'id' in args ? args.id : args.doc?.id
-    clearPublicBefore(args.req, resourceType(args), resourceSlug(args), id, listLocales(args.req))
+    clearPublicBefore(
+      args.req,
+      resourceType(args),
+      resourceSlug(args),
+      resourceId(args),
+      listLocales(args.req),
+    )
   }
 }
 
