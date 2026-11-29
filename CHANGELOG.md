@@ -4,9 +4,7 @@
 
 Entries through `0.5.7` below describe releases of the previous package, `@klnap/revalidation`.
 The renamed `@klnap/cache-invalidation` package starts a separate version lifecycle at `0.0.0`.
-Its first normal feature release is planned as `0.1.0`, after the initial `0.0.0` staged package is approved.
-
-## Historical `@klnap/revalidation` releases
+Its first normal feature release was `0.1.0`; subsequent releases use Changesets.
 
 ## 0.2.0
 
@@ -19,6 +17,8 @@ Its first normal feature release is planned as `0.1.0`, after the initial `0.0.0
 ### Minor Changes
 
 - e010767: Start the renamed package's first normal feature release after the initial 0.0.0 staged package is approved.
+
+## Historical `@klnap/revalidation` releases
 
 ## 0.5.7
 
