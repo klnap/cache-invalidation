@@ -5,8 +5,8 @@ import {
   type CacheDefinition,
   type DefineCacheInput,
   type ExecutorMap,
-  type SchemaMap,
   RULE_EVENT_TYPE,
+  type SchemaMap,
 } from './consumer-types.js'
 import type { PathTemplate, TagTemplate } from './host-types.js'
 import { PATH_SCOPE_SYMBOL, PATH_SYMBOL, TAG_SYMBOL } from './host-types.js'
