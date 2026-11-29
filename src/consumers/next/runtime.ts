@@ -603,8 +603,8 @@ export const createCacheInvalidationPostHandler = <
               }),
               new Promise<never>((_, reject) => {
                 timer = setTimeout(() => {
-                  controller.abort()
                   reject(new Error('Custom cache execution timed out'))
+                  controller.abort()
                 }, executionTimeoutMs)
               }),
             ])
