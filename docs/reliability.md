@@ -1,36 +1,35 @@
 # Reliability
 
-Revalidation has separate stages: a producer creates an event, a dispatcher delivers it, the consumer validates and matches it, and the cache API performs invalidation. Success at one stage does not guarantee success at the next.
+Revalidation has separate stages: a producer captures a change, a dispatcher delivers it, a consumer plans operations, and the cache API performs invalidation. Success at one stage does not guarantee success at the next.
 
 ## Delivery
 
-- Delivery is best-effort. The HTTP dispatcher retries transport errors, timeouts, `429`, and `5xx` responses within a deadline. Other non-`2xx` responses are terminal. See [HTTP dispatcher](dispatchers/http.md).
-- There is no persistent queue. A pending dispatch is held in memory and can be lost if the process exits or freezes before it runs.
-- If the consumer stays unavailable beyond the retry deadline, those events are dropped. No background retry recovers them.
-- A consumer `200` means validation and cache API calls completed. Invalid events or source data reject the request.
+The built-in HTTP dispatcher uses bounded retries and a total deadline. It reports per-target outcomes but has no persistent queue. Retries can deliver duplicates. Process exit, prolonged outages, or an expired deadline can lose an event.
 
-## Payload timing
+Event IDs remain stable across retries. The Next.js handler suppresses repeated `(source, id)` identities inside one request and rejects conflicting content under a repeated identity. It does not persist replay history across requests or restarts.
 
-Payload lifecycle hooks run before the database transaction commits. Deferred dispatch reduces the
-chance of racing the write, but does not prove commit ordering. An event may be sent for a write
-that later rolls back. The orderable integration uses callbacks supplied by the host; do not assume
-they run after commit or observe rollback unless the host integration proves it.
+## Payload transaction timing
 
-Dispatch failures and event-building read errors are logged without rejecting the Payload save. A read error can lose some or all of that revalidation. Media dependency resolution keeps and dispatches dependents it resolved before a query failure, but does not retry failed scopes.
+Ordinary collection and global hooks run before Payload commits their transaction. Deferred best-effort delivery does not prove commit ordering. An event may be delivered for a write that later rolls back, or trigger cache repopulation before the write is visible.
 
-## Cache behavior
+The orderable integration defers through its transaction owner's `onCommitted` and `onRolledBack` callbacks. This timing applies only when that host integration owns the transaction and invokes those callbacks as expected. It does not make unrelated Payload hooks post-commit.
 
-The consumer invalidates tags and paths; it does not read content or force pages open in browsers to refresh. The default `{ expire: 0 }` profile makes the next read wait for regeneration; profiles such as `"max"` may serve stale data while regenerating. Path invalidation takes effect on a later visit; the route's authoritative data lookup determines whether it renders content or a not-found response. See [consumer profiles](consumers/next.md#rules-and-selectors).
+Payload snapshot or dependency read failures are logged and do not reject the save. The affected event or resource may be omitted. Failed reads are never represented as a genuine `null` snapshot. Media dependency discovery dispatches successful resolutions when other scopes fail, then logs failed scopes; it does not retry them.
 
-Cache expiration and stale-while-revalidate are separate from event delivery. A cache lifetime can bound how long data remains cached under the framework's normal behavior, but it does not recover a lost event or prove that the underlying data source is current.
+## Consumer execution
 
-## Duplicates, order, and failures
+The Next.js handler validates and plans the full request before executing operations. Planning is preflighted, but execution is not atomic. A cache API can fail after earlier operations completed.
 
-- A timeout retry or fallback dispatcher can deliver the same event more than once. The built-in invalidation is repeatable; custom consumers must tolerate duplicates.
-- Events have no ordering guarantee. The consumer invalidates tags and paths, so a late event can trigger another read of current content.
-- Invalid CloudEvents or source data reject the full request before cache operations. A matched rule
-  can return no tags or paths; it does not invalidate anything.
-- A cache API failure returns `500`. The dispatcher may retry the event.
-- A thrown rule callback returns `500`.
+Application-owned operations run before their dependent tag and path operations. If one fails, those dependent cache operations are skipped and the handler returns an error. `AbortSignal` is cooperative: it cannot forcibly stop arbitrary JavaScript, cancel every external service, or roll back side effects.
 
-There is no guarantee of delivery across restarts or outages, rule execution for skipped items, successful invalidation by every cache layer, or regenerated/fresh data.
+## Next.js cache semantics
+
+The consumer calls native `revalidateTag(tag, profile)` and `revalidatePath(path, type?)`. The default tag profile `{ expire: 0 }` requests immediate expiration; a later server read may regenerate the data. A profile such as `'max'` may serve stale data while revalidation runs.
+
+Path invalidation targets a route or route pattern. It does not regenerate every matching page immediately, refresh every open browser, or invalidate an external CDN. Next.js and its cache handler own distributed cache coordination.
+
+`cacheLife()` sets cache lifetime. On-demand invalidation is a separate operation. Neither profile configuration nor cache lifetime repairs lost event delivery or proves that an upstream index is current.
+
+## Guarantees
+
+The package does not provide exactly-once delivery, durable delivery, global ordering, transactional webhook dispatch, atomic cache invalidation, or a workflow engine. Applications that require those guarantees must own the corresponding queue, transaction, revision, and recovery mechanisms.

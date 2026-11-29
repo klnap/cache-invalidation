@@ -15,13 +15,13 @@ Organize `src/` as ports/adapters:
 | Layer | Role | May import from `src` | Forbidden npm (runtime) |
 | :--- | :--- | :--- | :--- |
 | `core` | Protocol contracts, event validation and neutral utilities | `core` only | `payload`, `next` |
-| `producers/payload` | Payload plugin, lifecycle hooks, media dependents | `core`, `producers/payload` | `next` |
+| `producers/payload` | Payload plugin, lifecycle hooks, media dependents | `core`, `producers/payload`, `dispatchers/http` (inline `http()` composition only) | `next` |
 | `dispatchers/http` | HTTP delivery with dispatcher-bound targets | `core`, `dispatchers/http` | `payload`, `next` |
 | `consumers/next` | Next Route Handler and cache operations | `core`, `consumers/next` | `payload` |
 
 Additional rules:
 
-- Producers, dispatchers, and consumers never import each other.
+- Producers do not depend on consumer implementations. The Payload plugin may compose the HTTP dispatcher when configuration supplies inline targets; custom dispatchers remain supported.
 - Under `producers/payload`, `lifecycle/` may import `media/`. `media/` may import `lifecycle/helpers.ts` (the barrel), `exclude-fields.ts` and `revalidation-custom.ts`; it must not import other `lifecycle/` files. Enforced by `check:boundaries`.
 
 Enforcement: `bun run check:boundaries` (`dependency-cruiser.config.mjs`).

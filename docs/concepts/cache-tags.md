@@ -1,47 +1,63 @@
-# Cache templates and rule semantics
+# Cache tags and paths
 
-`defineRevalidation()` creates typed tag and path builders. The same builders work as callables in
-cached application code and as references in declarative resource mappings:
+`defineCache()` declares the helpers used both by application cache instrumentation and by event rules.
 
 ```ts
-const { tags, paths, POST } = defineRevalidation({
-  secret,
+const cache = defineCache({
   tags: {
-    pages: '[locale]:pages',
-    page: '[locale]:page:[slug]',
+    articles: 'articles:[locale]',
+    article: 'article:[id]',
+    articleRoute: 'article-route:[locale]:[slug]',
   },
   paths: {
-    page: '/[locale]/[slug]',
+    article: '/[locale]/articles/[slug]',
+    localizedLayout: ['/[locale]', 'layout'],
   },
   rules: ({ tags, paths }) => ({
-    'payload.collection.pages': {
-      tags: [tags.pages, tags.page],
-      paths: [paths.page],
-    },
+    'payload.collection.articles': [
+      [tags.articles, 'max'],
+      tags.article,
+      tags.articleRoute,
+      paths.article,
+      paths.localizedLayout,
+    ],
   }),
 })
 ```
 
-Calling `tags.page({ locale: 'pl', slug: 'about' })` renders `pl:page:about`; calling
-`paths.page({ locale: 'pl', slug: 'about' })` renders `/pl/about`. Every bracketed parameter is
-required by the TypeScript helper. Static templates need no arguments.
+`cache.tags.article({ id: '42' })` renders `article:42`. Each required template parameter is part of the helper's TypeScript signature. Static tags need no parameters.
 
-For each matching affected resource, the consumer resolves placeholders from `locale`, `slug`,
-`id`, and configured `identifiers`. Payload emits previous and current resources when a route
-identifier changes. The consumer expands both through the same mapping and deduplicates identical
-operations. Missing parameters are reported as incomplete invalidation; no malformed template
-result is executed.
+## Stable entity tags
 
-Tag parameters are limited to 256 characters. Path parameters are also checked for URL-segment
-safety: path separators, control characters, malformed percent escapes, dot segments, and
-query/fragment delimiters are rejected. These checks apply to untrusted event data as well as
-application calls.
+Use stable IDs for entity tags and keep route values separate:
 
-Use grouped mappings when multiple resources share one policy. Use `on()` with structured
-selectors and resolver callbacks only when conditions or application-specific logic require them.
-Both forms compile to the same internal rule and execution pipeline.
+```ts
+article: 'article:[id]'
+articleRoute: 'article-route:[locale]:[slug]'
+```
 
-Tag profiles use Next.js-native values. They inherit from the individual tag tuple, the rule, then
-the consumer configuration; tags default to `{ expire: 0 }`. Conflicting profiles for one tag reject
-the request before side effects. Path tuples can select a `page` or `layout` scope for literal
-dynamic route patterns. See the [Next.js consumer guide](../consumers/next.md).
+Translated representations can share `article:[id]`. This can invalidate article content, hreflang metadata, locale switchers, or alternate-language links together, if those cached results use the same tag. The package does not instrument application caches automatically.
+
+## Paths
+
+A string declaration is a concrete path template. A scoped tuple declares a literal Next.js route pattern and native scope:
+
+```ts
+paths: {
+  home: '/',
+  article: '/[locale]/articles/[slug]',
+  allArticles: ['/[locale]/articles/[slug]', 'page'],
+  localizedLayout: ['/[locale]', 'layout'],
+  rootLayout: ['/', 'layout'],
+}
+```
+
+The string template expands parameters into a concrete URL before calling `revalidatePath(path)`. Tuple route patterns remain literal and call `revalidatePath(pattern, 'page' | 'layout')`. Concrete paths do not receive an inferred scope. Path operations do not accept tag profiles.
+
+## Rules and snapshots
+
+Rules use exact CloudEvents type strings. Static mappings can invalidate tags and paths for any validated event. When data uses Resource Change V1, declarative helpers expand independently against `before`, `after`, and each matching affected resource. Missing required placeholders fail planning; values from different snapshots are never combined.
+
+Use a programmable rule for arrays, hierarchical data, or custom projections. A programmable rule can inspect both snapshots, union previous and current category IDs, and return the corresponding tag helpers. Affected resources use declarative rules only.
+
+See [Next.js consumer](../consumers/next.md) for profiles, schemas, programmable rules, and operation planning.

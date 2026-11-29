@@ -1,124 +1,140 @@
 # Payload CMS producer
 
-The Payload producer is a plugin that emits revalidation events when collection and global documents change. It is one producer among possible others; the consumer does not depend on it.
+The Payload integration emits CloudEvents describing changes to public collection and global representations. It requires Payload `>=3.94.1 <4`.
 
-Requires `payload >=3.94.1 <4`.
-
-## Setup
+## Configure the producer
 
 ```ts
-import { revalidation } from '@klnap/revalidation/producers/payload';
-import { http } from '@klnap/revalidation/dispatchers/http';
-
-const revalidationPlugin = revalidation({
-  source: 'https://cms.example.com',
-  dispatcher: http({
-    targets: {
-      website: {
-        url: process.env.REVALIDATION_URL!,
-        secret: process.env.REVALIDATION_SECRET!,
-      },
-    },
-  }),
-});
+import { revalidation } from '@klnap/revalidation/producers/payload'
 
 export default buildConfig({
-  collections: [
-    {
-      slug: 'pages',
-      custom: { revalidation: true },
-      fields: [/* ... */],
-    },
+  plugins: [
+    revalidation({
+      source: 'https://cms.example.com',
+      collections: {
+        articles: true,
+        categories: true,
+      },
+      dispatcher: {
+        targets: {
+          website: {
+            url: process.env.REVALIDATION_URL!,
+            secret: process.env.REVALIDATION_SECRET!,
+          },
+        },
+      },
+    }),
   ],
-  plugins: [...existingPlugins, revalidationPlugin],
-});
+})
 ```
 
-Collections and globals do nothing until they opt in with `custom.revalidation`.
-The plugin requires a stable absolute-URI `source`; configure the same producer identity on every
-instance that represents this Payload deployment.
+`source` must be a stable absolute URI for this Payload deployment. Each HTTP target needs a destination URL and Standard Webhooks secret. The plugin also accepts an explicit `http()` dispatcher or an application-owned `Dispatcher`.
 
-## Opting in
+## Opt in centrally or locally
 
-| Setting | Collections | Globals |
-| --- | --- | --- |
-| `custom.revalidation: true` | `afterChange` and `afterDelete` | `afterChange` |
-| `custom.revalidation: { hooks: [...] }` | Chosen hooks (default: both) | `afterChange` only |
-| `custom.revalidation: { identifier }` | Route identifier (see below) | Not applicable |
-| `custom.revalidation: { excludeFields }` | Fields ignored by change detection | Same |
-| `custom.revalidation: { enabled: false }` | Opted out | Opted out |
+Collections and globals are opt-in. Central configuration uses `collections` and `globals`:
 
-`identifier` accepts one field path or a list of paths. By default, the document's `slug` field is
-used as its route identifier. Configure `identifier` when routes use another field. The collection
-slug (`pages`) names the resource; it is not the document's route slug (`about`).
+```ts
+revalidation({
+  source: 'https://cms.example.com',
+  collections: {
+    articles: true,
+    products: { projection: ({ data }) => ({ id: data.id, sku: data.sku }) },
+  },
+  globals: { navigation: true },
+  dispatcher: { targets: { website: target } },
+})
+```
 
-For localized routes, enable Payload localization and mark the relevant fields `localized: true`.
-The producer emits one affected resource per published locale. When an identifier changes, it emits
-the previous and current values for invalidation.
+A collection or global can set `custom.revalidation` locally:
 
-The Payload producer accepts the framework-independent `Dispatcher` contract. Construct the
-built-in HTTP dispatcher separately, or pass an application-owned dispatcher.
+```ts
+export const Articles: CollectionConfig = {
+  slug: 'articles',
+  custom: { revalidation: true },
+  fields: [],
+}
+```
 
-Set `REVALIDATION_URL` to the Next.js Route Handler URL. The producer and consumer must use the
-same Standard Webhooks signing secret for that destination. Do not expose the secret through a
-public environment variable.
+Local configuration overrides the central entry. Local `false` disables it. Local `true` enables it. A local options object overrides fields it supplies and inherits other central fields.
 
-## Event contents
+Supported options include:
 
-Each changed document in an affected locale contributes a resource to a Payload CloudEvent:
+- `enabled`: disable a configured resource.
+- `hooks`: collection `afterChange` and `afterDelete`; globals support `afterChange`.
+- `filter`: decide whether a public before/after change produces an event.
+- `projection`: select fields to send after full public-state comparison.
+- `excludeFields`: ignore fields when detecting relevant public changes.
+- `orderField`: select the order field for orderable collections.
 
-| Field | Value |
-| --- | --- |
-| `operation` | `create`, `update` or `delete` |
-| `locale` | The locale of the change |
-| `resource.type` | `payload.collection` or `payload.global` |
-| `resource.name` | The collection or global slug |
-| `resource.id` | The document id as a string (collections) |
-| `resource.slug` | The route identifier value (collections) |
-| `resource.locale` | The affected locale |
-| `identifiers` | Every configured identifier value, keyed by path (only when `identifier` is set) |
+## Public snapshots and lifecycle
 
-The event's `data.affected` array contains changed resources. The root `operation` and `resource`
-identify the triggering change; dependent media resources appear in `affected`.
+Payload events use exact event types such as `payload.collection.articles` and `payload.global.navigation`. Each event uses Resource Change V1 data:
 
-Identifiers: the first configured path is the route key. Each path is read independently; they are not combined. If an identifier value changed, the producer also emits the previous values, so cache entries under the old identifier are invalidated too.
+```json
+{
+  "operation": "update",
+  "before": {
+    "id": "42",
+    "locale": "pl",
+    "slug": "old-article",
+    "title": "Old title"
+  },
+  "after": {
+    "id": "42",
+    "locale": "pl",
+    "slug": "new-article",
+    "title": "New title"
+  }
+}
+```
 
-## Change detection
+The `dataschema` is `urn:klnap:revalidation:resource-change:v1`. Snapshots contain eligible public representation data; localized snapshots contain `locale` inside the snapshot. Relation reads default to depth zero. The producer uses Payload read access and field visibility rather than serializing privileged hook documents.
 
-A save produces an item only when the document content changed in that locale. The comparison ignores the root fields `id`, `createdAt`, `updatedAt` and `_status`, nested `id` values, and any excluded field.
+`before` is captured before the write. `after` is read from the published representation. `null` means that representation did not exist. A failed or unknown read is logged and prevents the event from being emitted; it is not converted to `null`.
 
-- The edited locale is compared with its previous version from `previousDoc`.
-- Other locales are compared with their latest published version. This needs drafts enabled. Without drafts, other locales are always emitted, because no previous version is kept.
+For draft-enabled resources, draft creation and draft-only edits leave the public representation unchanged. First publication changes `null` to a public snapshot. Unpublishing changes a public snapshot to `null`. Deleting a public representation changes its snapshot to `null`. Autosave is skipped. A later publish of an already-public resource compares the old and new public state.
 
-`excludeFields` precedence, highest first: the collection's own `custom.revalidation.excludeFields` (an empty list counts), the plugin's per-collection or per-global entry, then the plugin-wide `excludeFields`. Identifier fields cannot be excluded; the plugin throws at startup if you try.
+## Filter and projection
 
-## Localization
+Comparison uses full public state before projection. A title change can emit an event even when the projection contains only an ID and slug.
 
-Locales come from `config.localization`. Without localization, the producer uses `en`. A write that does not identify a locale (publish-all, global writes) covers every configured locale.
+```ts
+custom: {
+  revalidation: {
+    filter: ({ before, after }) => before?.title !== after?.title,
+    projection: ({ data }) => ({
+      id: data.id,
+      locale: data.locale,
+      slug: data.slug,
+      categories: data.categories,
+      mpath: data.mpath,
+    }),
+  },
+}
+```
 
-## Drafts and publishing
+Filter and projection are independent. Use filter to decide whether to emit. Use projection to limit event data. Do not project secrets or fields the receiving application should not access.
 
-- Autosave saves do not emit events.
-- A document that is not published does not emit events for its locale, except when that locale was published before: then the previous published content is emitted, so its cache entries are cleared.
-- Delete events ignore draft status.
-- Collections with `drafts` are checked against the published version of each locale.
+## Localization and fallback
 
-## Timing and failures
+The producer compares each locale's effective published representation, including Payload's configured default-locale fallback when localization fallback is enabled. A shared-field change can affect several locales. A localized field change affects representations whose effective value changed. A fallback source change can therefore affect locales that inherit that value.
 
-- Lifecycle hooks run before the database transaction commits. Deferred dispatch reduces the chance
-  of racing the write but does not establish commit ordering. A later rollback does not retract an
-  event already sent.
-- Orderable delivery uses host callbacks. Do not assume commit ordering or rollback behavior unless
-  the host integration proves it.
-- Dispatch errors (transport errors, non-accepted outcomes) are logged and do not reject the save.
-- A read error while building an event (for example a failing `findByID`) is logged and does not reject the save. The affected revalidation is lost.
+Stable-ID tags can group translations:
 
-## Media
+```ts
+article: 'article:[id]'
+articleRoute: 'article-route:[locale]:[slug]'
+```
 
-A change to a shared media file also revalidates the documents that use it. See [media dependencies](payload-media-dependencies.md).
+All locale variants can share `article:[id]` for article content and related metadata. Application caches must use that tag; the producer does not instrument cache reads.
 
-## Configuration isolation
+## Media and orderable resources
 
-Each HTTP dispatcher closes over its own named targets. Multiple Payload configurations can use
-different targets without shared process state.
-- Only collections and globals with `custom.revalidation` are searched for dependents, and only the hooks listed above are emitted.
+Media changes keep the built-in relationship discovery behavior. The event carries the media resource's own snapshots and affected records for dependent collections or globals. Dependents activate declarative rules for their own event types. See [media dependencies](./payload-media-dependencies.md).
+
+Orderable changes preserve the integration's neighbor detection and represent affected neighbors in the event. The package does not build a general relationship graph.
+
+## Failure and transaction timing
+
+Payload saves fail open when snapshot acquisition or HTTP delivery fails; the failure is logged and the save continues. Ordinary collection/global hooks run before database commit. A delivered event may race a later rollback or let a consumer repopulate stale data. The package does not guarantee post-commit delivery. See [reliability](../reliability.md).

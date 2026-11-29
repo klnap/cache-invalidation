@@ -10,9 +10,9 @@ Defined in `package.json` `exports` (do not deep-import `src/`):
 
 | Subpath | Purpose |
 | :--- | :--- |
-| `@klnap/revalidation` | CloudEvents, the framework-independent resource-change contract, selectors, errors, and dispatcher types |
+| `@klnap/revalidation` | CloudEvents, optional Resource Change V1, errors, and dispatcher types |
 | `@klnap/revalidation/producers/payload` | `revalidation()` Payload plugin |
-| `@klnap/revalidation/consumers/next` | `defineRevalidation` |
+| `@klnap/revalidation/consumers/next` | `defineCache()` and `revalidationHandler()` |
 | `@klnap/revalidation/dispatchers` | Barrel (prefer transport subpaths for tree shaking) |
 | `@klnap/revalidation/dispatchers/http` | HTTP dispatcher only |
 
@@ -23,7 +23,8 @@ Exports point to compiled `dist/` entry points. Run `bun run build` before packi
 ## Dispatcher contract
 
 The historical export and dispatcher contract was replaced by the CloudEvents contract in ADRs
-0003–0005. See `docs/specification/vnext.md` and the package manifest for the current surface.
+0003–0005. See [1.0 architecture and contracts](../specification/1.0.0.md) and the package manifest
+for the current surface.
 
 ## Peer dependencies
 

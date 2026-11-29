@@ -1,50 +1,32 @@
 # Architecture
 
-The package separates three integration roles around a framework-independent event contract:
+The package separates event production, delivery, and cache consumption:
 
 ```text
-Producer → Dispatcher → Consumer → Cache invalidation
-                           └─ CloudEvent and type-based schema validation
+Producer → Dispatcher → Consumer → Cache API
 ```
 
-- **Producer:** creates event envelopes when its system changes. Payload CMS is built in; see
-  [producer guides](../producers/payload.md) and [custom producers](../producers/custom.md).
-- **Dispatcher:** delivers envelopes. HTTP is built in; other implementations can satisfy the public
-  dispatcher contract. See [dispatcher guides](../dispatchers/http.md) and
-  [custom dispatchers](../dispatchers/custom.md).
-- **Consumer:** authenticates and validates events, matches rules, and executes invalidation.
-  Next.js is built in; see [consumer guides](../consumers/next.md) and
-  [custom consumers](../consumers/custom.md).
-- **Source:** a producer's CloudEvents identity; optional consumer allowlists restrict accepted URIs.
-- **Event type:** selects the Standard Schema V1 validator for event data.
-- **Core:** exports framework-independent CloudEvents, schema, selector, and dispatcher contracts.
-  See the [event contract](./event-contract.md).
+- **Producer:** detects a change and describes producer-owned event data. Payload CMS is built in.
+- **Dispatcher:** delivers CloudEvents, optionally to named destinations. HTTP is built in.
+- **Consumer:** authenticates, validates, matches local rules, and performs cache operations. Next.js is built in.
+- **Core:** defines framework-independent CloudEvents, Standard Schema validation, and dispatcher contracts.
+
+The producer does not know cache tags, routes, or cache profiles. The dispatcher does not interpret domain data. The consumer does not require the originating framework.
 
 ## Event flow
 
-1. A producer emits a CloudEvent or an ordered CloudEvents batch.
-2. A dispatcher sends matching events to named destinations.
-3. The consumer authenticates the request and checks its body and item limits.
-4. The schema registered for each event type validates its `data`.
-5. Matching rules render declared tag and path helpers from validated resources.
-6. The Next.js consumer calls `revalidateTag` and `revalidatePath`.
+1. The producer creates an event with a stable `(source, id)` identity.
+2. The dispatcher filters and batches events for each destination, then signs the exact HTTP body with Standard Webhooks.
+3. The consumer enforces limits, verifies the signature, parses CloudEvents, and authorizes sources.
+4. Local schemas validate relevant event data. Exact event type rules plan cache operations before execution.
+5. The consumer calls native `revalidateTag()` and `revalidatePath()` APIs.
 
-## Independent roles
+CloudEvents provide the shared envelope. Resource Change V1 is optional. Custom producers can define unrelated event data without a mandatory CMS model.
 
-- Use the **Next.js consumer** without Payload by sending CloudEvents from any system. Register its event type's data schema.
-- Compose the **Payload producer**, built-in HTTP dispatcher, and Next.js consumer in an application.
-- Use the **core** event contracts with a custom producer, dispatcher, or consumer integration.
+## Composable commerce
 
-Producers report what changed. Consumers choose how their caches respond; producers do not need to
-know how consumers store or invalidate data.
-
-Payload lifecycle code and internal helpers are not public extension points. See [supported extensions](../extending.md).
+Applications can combine Payload, commerce APIs, and indexing services around their own projection layer. If the frontend reads indexed product data, that layer should emit the event after the public projection is ready. The package delivers events and performs invalidation; the application owns composition, index updates, completion, revisions, and ordering.
 
 ## Boundaries
 
-The producer and consumer meet at the CloudEvent. The producer sets its source identity; the
-consumer validates data by event type and may allowlist sources.
-
-The built-in components do not include integrations for other CMSs, transports, frameworks, or
-cache vendors. Custom consumers must implement their own request handling, authentication, policy,
-and execution; the package does not provide a generic consumer factory.
+The package does not provide a cache store, event broker, workflow engine, persistent queue, universal dependency graph, or framework adapter beyond Payload, HTTP, and Next.js. See [reliability](../reliability.md) for delivery and transaction limits.

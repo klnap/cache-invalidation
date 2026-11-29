@@ -1,84 +1,63 @@
 # Custom producers
 
-A producer creates CloudEvents when its system changes. It can use the built-in resource-change
-contract with the HTTP dispatcher, or emit a custom event type for a different data contract.
+A producer detects a change and emits a CloudEvent. It owns domain semantics and does not need Payload or Next.js.
 
-## Emit a resource-change event
+## Emit an event
 
-The built-in resource-change schema is available to every consumer. A custom producer does not need
-to register it:
+Use a stable absolute `source`, a generated `rev_` ID, an exact event `type`, and application-owned data. Keep the same event ID when retrying the same delivery.
 
 ```ts
-import { resourceChangedEventType, type CloudEvent } from '@klnap/revalidation'
-import { http } from '@klnap/revalidation/dispatchers/http'
+import type { CloudEvent, Dispatcher } from '@klnap/revalidation'
 
-const dispatcher = http({
-  targets: {
-    website: {
-      url: process.env.REVALIDATION_URL!,
-      secret: process.env.REVALIDATION_SECRET!,
-    },
-  },
-})
+declare const dispatcher: Dispatcher
 
 const event: CloudEvent = {
   specversion: '1.0',
-  id: crypto.randomUUID(),
-  source: 'https://commerce.example.com',
-  type: resourceChangedEventType,
+  id: `rev_${crypto.randomUUID()}`,
+  source: 'https://catalog.example.com',
+  type: 'com.example.inventory.updated',
+  time: new Date().toISOString(),
   datacontenttype: 'application/json',
   data: {
-    operation: 'update',
-    resource: { type: 'commerce.product', id: 'sku-1' },
-    affected: [{
-      operation: 'update',
-      resource: { type: 'commerce.product', id: 'sku-1' },
-    }],
+    productId: 'sku-42',
+    revision: 17,
   },
 }
 
 await dispatcher.dispatch({ events: [event] })
 ```
 
-`source` must be a stable absolute URI identifying the producer. Keep `id` stable when retrying
-the same event. `REVALIDATION_URL` and `REVALIDATION_SECRET` are server-only application
-configuration.
+The dispatcher owns delivery. It does not interpret event data. See the [custom dispatcher contract](../dispatchers/custom.md).
 
-## Emit a custom event type
+## Emit Resource Change V1
 
-Use a custom CloudEvents `type` when its `data` contract differs from resource changes. Register a
-Standard Schema V1 validator for that type in the Next.js consumer:
+Use Resource Change V1 only when before/after snapshots and affected resources suit the producer's domain. It is not required for custom event types.
 
 ```ts
-import * as v from 'valibot'
-import { defineRevalidation } from '@klnap/revalidation/consumers/next'
+import {
+  resourceChangeV1DataSchemaUri,
+  type CloudEvent,
+  type ResourceChangeV1,
+} from '@klnap/revalidation'
 
-const type = 'com.example.pricing.changed.v1'
+const data: ResourceChangeV1 = {
+  operation: 'update',
+  before: { id: 'sku-42', price: 12 },
+  after: { id: 'sku-42', price: 10 },
+}
 
-defineRevalidation({
-  secret: process.env.REVALIDATION_SECRET!,
-  schemas: {
-    [type]: v.object({ key: v.string() }),
-  },
-  tags: {
-    pricing: 'pricing',
-  },
-  rules: ({ tags, on }) => [
-    on({ type }, ({ data }) => ({
-      tags: data.key === 'pricing' ? [tags.pricing()] : [],
-    })),
-  ],
-})
+const event: CloudEvent<ResourceChangeV1> = {
+  specversion: '1.0',
+  id: `rev_${crypto.randomUUID()}`,
+  source: 'https://catalog.example.com',
+  type: 'com.example.product.changed',
+  dataschema: resourceChangeV1DataSchemaUri,
+  data,
+}
 ```
 
-The schema validates `data`; the package validates the CloudEvents envelope. `type` selects the
-schema, while `source` identifies the producer. `allowedSources` is an optional exact-match
-allowlist, not authentication.
+The event type remains producer-defined. `dataschema` identifies the optional shared data contract. The consumer validates it through its local trusted schema and never retrieves a remote schema.
 
-Custom producers that send HTTP requests outside the built-in HTTP dispatcher must send CloudEvents
-structured JSON and sign the exact request body with Standard Webhooks. Add the schema library
-used by your application as a direct dependency.
+For composable commerce, notify the frontend after the public projection it consumes is ready. If an application updates a search index first, its indexing layer owns that update and emits the completion event. This package does not provide an index adapter or workflow engine.
 
-For the event fields, media types, batches, and validation limits, see the
-[event contract](../concepts/event-contract.md). For another transport or delivery policy, see
-[custom dispatchers](../dispatchers/custom.md).
+See the [event contract](../concepts/event-contract.md) and [Next.js consumer](../consumers/next.md).
