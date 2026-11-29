@@ -14,7 +14,6 @@ const send = (key) => {
     source: 'https://cms.example/revalidation',
     type: 'payload.collection.pages',
     datacontenttype: 'application/json',
-    dataschema: 'urn:klnap:revalidation:resource-change:v1',
     data: {
       operation: 'update',
       before: null,

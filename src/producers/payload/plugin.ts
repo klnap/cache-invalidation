@@ -1,5 +1,6 @@
 import type { CollectionConfig, Config, GlobalConfig, Plugin } from 'payload'
 import type { Dispatcher, DispatchInput, DispatchOutcome } from '../../core/index.js'
+import { isAbsoluteUri } from '../../core/uri.js'
 import { type HttpDispatcherConfig, http } from '../../dispatchers/http/index.js'
 import { normalizeExcludeFields } from './exclude-fields.js'
 import {
@@ -53,6 +54,8 @@ export type PayloadCacheInvalidationPluginConfig = {
   dispatcher: DispatcherSelection
   /** Stable absolute CloudEvents source URI for this producer. */
   source: string
+  /** Optional absolute CloudEvents schema URI attached to emitted events. */
+  dataschema?: string
   /**
    * Upload collection for media-dependent hooks (optional).
    * Omitted → auto: only upload collection, or slug `media` among uploads.
@@ -150,22 +153,19 @@ const validateRevalidationExcludeFieldsOnConfig = (
 export function cacheInvalidation(config: PayloadCacheInvalidationPluginConfig): Plugin {
   const enabled = config.enabled !== false
   const resolvedDispatcher = resolveDispatcher(config.dispatcher)
-  try {
-    const source = new URL(config.source)
-    if (!source.protocol) throw new Error()
-  } catch {
+  if (!isAbsoluteUri(config.source)) {
     throw new TypeError('cacheInvalidation: source must be an absolute URI')
+  }
+  if (config.dataschema !== undefined && !isAbsoluteUri(config.dataschema)) {
+    throw new TypeError('cacheInvalidation: dataschema must be an absolute URI')
   }
   const dispatcher = resolvedDispatcher
   const pluginExcludeFields = config.excludeFields
   const { collection: mediaCollectionOverride, excludeFields: mediaPluginExcludeFields } =
     resolveMediaPluginConfig(config.media)
-  const hookOptions: RevalidationHookOptions = {
-    source: config.source,
-    pluginExcludeFields,
-  }
   const mediaHookOptions = {
     source: config.source,
+    ...(config.dataschema === undefined ? {} : { dataschema: config.dataschema }),
     pluginExcludeFields,
     pluginCollectionExcludeFields: undefined,
     mediaPluginExcludeFields,
@@ -187,8 +187,13 @@ export function cacheInvalidation(config: PayloadCacheInvalidationPluginConfig):
       pluginExcludeFields,
       mediaPluginExcludeFields,
     )
-    hookOptions.collections = collectionOptions
-    hookOptions.globals = globalOptions
+    const hookOptions: RevalidationHookOptions = {
+      source: config.source,
+      ...(config.dataschema === undefined ? {} : { dataschema: config.dataschema }),
+      pluginExcludeFields,
+      collections: collectionOptions,
+      globals: globalOptions,
+    }
 
     const mirrorPublishAllLocalesToReq = mirrorPublishAllLocalesFlagsToReq()
     const preserveLocalesBeforeChange = preserveLocalesOnPublishAll()

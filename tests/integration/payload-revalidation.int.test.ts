@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from 'bun:test'
-import type { CollectionConfig } from 'payload'
+import type { CollectionConfig, GlobalConfig } from 'payload'
 
 import type { DispatchInput, DispatchOutcome } from '../../src/core/index.js'
 import { cacheInvalidation } from '../../src/producers/payload/plugin.js'
@@ -72,6 +72,7 @@ describe('Payload cacheInvalidation (SQLite integration)', () => {
       fields: [
         { name: 'title', type: 'text', required: true },
         { name: 'slug', type: 'text', required: true },
+        { name: 'metadata', type: 'json' },
       ],
     }
     const draftCollection: CollectionConfig = {
@@ -101,6 +102,12 @@ describe('Payload cacheInvalidation (SQLite integration)', () => {
       data: { title: 'Original', slug: 'original' },
     })
     const createItems = await waitForDispatch(dispatchStart)
+    const createEvent = dispatches
+      .slice(dispatchStart)
+      .flatMap((dispatch) => dispatch.events)
+      .find((candidate) => candidate.type === 'payload.collection.articles')
+    expect(createEvent).toBeDefined()
+    expect(createEvent).not.toHaveProperty('dataschema')
     expect(createItems).toContainEqual(
       expect.objectContaining({
         operation: 'create',
@@ -136,6 +143,369 @@ describe('Payload cacheInvalidation (SQLite integration)', () => {
         }),
       ]),
     )
+  })
+
+  it('emits changes to meaningful nested JSON identifiers', async () => {
+    const createStart = dispatches.length
+    const created = await handle.payload.create({
+      collection: 'articles',
+      data: {
+        title: 'Metadata',
+        slug: 'metadata',
+        metadata: { nested: { id: 'old', value: 'same' } },
+      },
+    })
+    await waitForDispatch(createStart)
+    const start = dispatches.length
+    await handle.payload.update({
+      collection: 'articles',
+      id: created.id,
+      data: { metadata: { nested: { id: 'new', value: 'same' } } },
+    })
+
+    const deadline = Date.now() + 10_000
+    let event = dispatches
+      .slice(start)
+      .flatMap((dispatch) => dispatch.events)
+      .find((candidate) => candidate.type === 'payload.collection.articles')
+    while (!event && Date.now() < deadline) {
+      await Bun.sleep(10)
+      event = dispatches
+        .slice(start)
+        .flatMap((dispatch) => dispatch.events)
+        .find((candidate) => candidate.type === 'payload.collection.articles')
+    }
+    expect(event?.data).toMatchObject({
+      before: { metadata: { nested: { id: 'old' } } },
+      after: { metadata: { nested: { id: 'new' } } },
+    })
+  })
+
+  it('matches emitted locale snapshots to Payload public reads with fallback and shared fields', async () => {
+    const localeEvents: DispatchInput[] = []
+    const localizedHandle = await createTestPayload(
+      [
+        {
+          slug: 'localized-pages',
+          custom: { cacheInvalidation: true },
+          access: { read: () => true },
+          fields: [
+            { name: 'title', type: 'text', localized: true, required: true },
+            { name: 'slug', type: 'text', localized: true, required: true },
+            { name: 'shared', type: 'text' },
+          ],
+        },
+      ],
+      [
+        cacheInvalidation({
+          source,
+          dispatcher: {
+            async dispatch(input: DispatchInput): Promise<DispatchOutcome> {
+              localeEvents.push(input)
+              return { status: 'accepted', results: [] }
+            },
+          },
+        }),
+      ],
+      { localization: { locales: ['en', 'pl'], defaultLocale: 'en', fallback: true } },
+    )
+
+    try {
+      const created = await localizedHandle.payload.create({
+        collection: 'localized-pages',
+        locale: 'en',
+        data: { title: 'English', slug: 'english', shared: 'shared value' },
+      })
+      const createdDispatchStart = 0
+      const eventDeadline = Date.now() + 10_000
+      let createdEvents = localeEvents
+        .slice(createdDispatchStart)
+        .flatMap((dispatch) => dispatch.events)
+        .filter((candidate) => candidate.type === 'payload.collection.localized-pages')
+      while (createdEvents.length === 0 && Date.now() < eventDeadline) {
+        await Bun.sleep(10)
+        createdEvents = localeEvents
+          .slice(createdDispatchStart)
+          .flatMap((dispatch) => dispatch.events)
+          .filter((candidate) => candidate.type === 'payload.collection.localized-pages')
+      }
+
+      const english = await localizedHandle.payload.findByID({
+        collection: 'localized-pages',
+        id: created.id,
+        locale: 'en',
+        fallbackLocale: false,
+      })
+      const polishFallback = await localizedHandle.payload.findByID({
+        collection: 'localized-pages',
+        id: created.id,
+        locale: 'pl',
+        fallbackLocale: 'en',
+      })
+      const createAfter = createdEvents
+        .map((candidate) => (candidate.data as { after: Record<string, unknown> | null }).after)
+        .filter((value): value is Record<string, unknown> => value !== null)
+      expect(createAfter).toContainEqual(
+        expect.objectContaining({ id: created.id, locale: 'en', slug: english.slug }),
+      )
+      expect(createAfter).toContainEqual(
+        expect.objectContaining({ id: created.id, locale: 'pl', slug: polishFallback.slug }),
+      )
+
+      const polishStart = localeEvents.length
+      await localizedHandle.payload.update({
+        collection: 'localized-pages',
+        id: created.id,
+        locale: 'pl',
+        data: { title: 'Polski', slug: 'polski' },
+      })
+      const polishDeadline = Date.now() + 10_000
+      let polishEvents = localeEvents
+        .slice(polishStart)
+        .flatMap((dispatch) => dispatch.events)
+        .filter((candidate) => candidate.type === 'payload.collection.localized-pages')
+      while (polishEvents.length === 0 && Date.now() < polishDeadline) {
+        await Bun.sleep(10)
+        polishEvents = localeEvents
+          .slice(polishStart)
+          .flatMap((dispatch) => dispatch.events)
+          .filter((candidate) => candidate.type === 'payload.collection.localized-pages')
+      }
+      expect(polishEvents).toHaveLength(1)
+      expect(polishEvents[0]?.data).toMatchObject({
+        before: { locale: 'pl', slug: 'english' },
+        after: { locale: 'pl', slug: 'polski' },
+      })
+
+      const sharedStart = localeEvents.length
+      await localizedHandle.payload.update({
+        collection: 'localized-pages',
+        id: created.id,
+        locale: 'pl',
+        data: { shared: 'updated shared value' },
+      })
+      const sharedDeadline = Date.now() + 10_000
+      let sharedEvents = localeEvents
+        .slice(sharedStart)
+        .flatMap((dispatch) => dispatch.events)
+        .filter((candidate) => candidate.type === 'payload.collection.localized-pages')
+      while (sharedEvents.length < 2 && Date.now() < sharedDeadline) {
+        await Bun.sleep(10)
+        sharedEvents = localeEvents
+          .slice(sharedStart)
+          .flatMap((dispatch) => dispatch.events)
+          .filter((candidate) => candidate.type === 'payload.collection.localized-pages')
+      }
+      expect(
+        sharedEvents
+          .map((candidate) => (candidate.data as { after: { locale: string } }).after.locale)
+          .sort(),
+      ).toEqual(['en', 'pl'])
+      expect(
+        sharedEvents.every(
+          (candidate) =>
+            (candidate.data as { after: { shared: string } }).after.shared ===
+            'updated shared value',
+        ),
+      ).toBe(true)
+    } finally {
+      await localizedHandle.destroy()
+    }
+  })
+
+  it('keeps a stable global identity in first-write before and after snapshots', async () => {
+    const globalEvents: DispatchInput[] = []
+    const globalDispatcher = {
+      async dispatch(input: DispatchInput): Promise<DispatchOutcome> {
+        globalEvents.push(input)
+        return { status: 'accepted', results: [] }
+      },
+    }
+    const navigation: GlobalConfig = {
+      slug: 'navigation',
+      custom: { cacheInvalidation: true },
+      access: { read: () => true },
+      fields: [{ name: 'title', type: 'text' }],
+    }
+    const globalHandle = await createTestPayload(
+      [],
+      [cacheInvalidation({ source, dispatcher: globalDispatcher })],
+      { globals: [navigation] },
+    )
+
+    try {
+      await globalHandle.payload.updateGlobal({
+        slug: 'navigation',
+        data: { title: 'Welcome' },
+      })
+      const deadline = Date.now() + 10_000
+      let event: DispatchInput['events'][number] | undefined
+      while (!event && Date.now() < deadline) {
+        event = globalEvents
+          .flatMap((dispatch) => dispatch.events)
+          .find((candidate) => candidate.type === 'payload.global.navigation')
+        if (!event) await Bun.sleep(10)
+      }
+      const change = event?.data as {
+        before: Record<string, unknown> | null
+        after: Record<string, unknown> | null
+      }
+
+      expect(change.before).toMatchObject({ id: 'navigation' })
+      expect(change.after).toMatchObject({ id: 'navigation' })
+    } finally {
+      await globalHandle.destroy()
+    }
+  })
+
+  it('isolates hook options when one plugin instance is applied to separate Payload configs', async () => {
+    const isolatedEvents: DispatchInput[] = []
+    const sharedPlugin = cacheInvalidation({
+      source,
+      dispatcher: {
+        async dispatch(input: DispatchInput): Promise<DispatchOutcome> {
+          isolatedEvents.push(input)
+          return { status: 'accepted', results: [] }
+        },
+      },
+    })
+    const privateCollection: CollectionConfig = {
+      slug: 'shared-slug',
+      custom: {
+        cacheInvalidation: {
+          projection: ({ data }: { data: Record<string, unknown> }) => ({
+            id: data.id,
+            slug: data.slug,
+          }),
+        },
+      },
+      access: { read: () => true },
+      fields: [
+        { name: 'slug', type: 'text', required: true },
+        { name: 'privateToProjection', type: 'text', required: true },
+      ],
+    }
+    const optedOutCollection: CollectionConfig = {
+      slug: 'shared-slug',
+      custom: { cacheInvalidation: false },
+      access: { read: () => true },
+      fields: [
+        { name: 'slug', type: 'text', required: true },
+        { name: 'privateToProjection', type: 'text', required: true },
+      ],
+    }
+    const first = await createTestPayload([privateCollection], [sharedPlugin])
+    const second = await createTestPayload([optedOutCollection], [sharedPlugin])
+
+    try {
+      await first.payload.create({
+        collection: 'shared-slug',
+        data: { slug: 'public-route', privateToProjection: 'must stay out of event' },
+      })
+      const deadline = Date.now() + 10_000
+      let event: DispatchInput['events'][number] | undefined
+      while (!event && Date.now() < deadline) {
+        event = isolatedEvents
+          .flatMap((dispatch) => dispatch.events)
+          .find((candidate) => candidate.type === 'payload.collection.shared-slug')
+        if (!event) await Bun.sleep(10)
+      }
+      expect(event?.data).toMatchObject({
+        after: { slug: 'public-route' },
+      })
+      expect(event?.data).not.toHaveProperty('after.privateToProjection')
+    } finally {
+      await Promise.all([first.destroy(), second.destroy()])
+    }
+  })
+
+  it('does not let a failed public snapshot read roll back the host Payload transaction', async () => {
+    const observed = {
+      snapshotReadAttempted: false,
+      snapshotReadSession: false,
+      applicationHookSession: false,
+    }
+    const transactionEvents: DispatchInput[] = []
+    const transactionDispatcher = {
+      async dispatch(input: DispatchInput): Promise<DispatchOutcome> {
+        transactionEvents.push(input)
+        return { status: 'accepted', results: [] }
+      },
+    }
+    let failSnapshotRead = false
+    const collection: CollectionConfig = {
+      slug: 'transaction-checks',
+      custom: { cacheInvalidation: true },
+      access: { read: () => true },
+      hooks: {
+        beforeRead: [
+          async ({ req }) => {
+            const context = req.context as Record<string, unknown>
+            if (failSnapshotRead && Object.hasOwn(context, '__cacheInvalidationPublicSnapshots')) {
+              observed.snapshotReadAttempted = true
+              const transactionID =
+                req.transactionID instanceof Promise ? await req.transactionID : req.transactionID
+              observed.snapshotReadSession =
+                transactionID !== undefined &&
+                Boolean(
+                  (req.payload.db as unknown as { sessions: Record<string, unknown> }).sessions[
+                    String(transactionID)
+                  ],
+                )
+              failSnapshotRead = false
+              throw new Error('intentional public snapshot read failure')
+            }
+          },
+        ],
+        beforeChange: [
+          ({ req, operation }) => {
+            if (operation !== 'update') return
+            const transactionID = req.transactionID
+            observed.applicationHookSession =
+              typeof transactionID === 'string' &&
+              Boolean(
+                (req.payload.db as unknown as { sessions: Record<string, unknown> }).sessions[
+                  transactionID
+                ],
+              )
+          },
+        ],
+      },
+      fields: [
+        { name: 'title', type: 'text', required: true },
+        { name: 'slug', type: 'text', required: true },
+      ],
+    }
+    const transactionHandle = await createTestPayload(
+      [collection],
+      [cacheInvalidation({ source, dispatcher: transactionDispatcher })],
+      { transactionOptions: {} },
+    )
+
+    try {
+      const created = await transactionHandle.payload.create({
+        collection: 'transaction-checks',
+        data: { title: 'Original', slug: 'original' },
+      })
+      failSnapshotRead = true
+      await transactionHandle.payload.update({
+        collection: 'transaction-checks',
+        id: created.id,
+        data: { title: 'Updated' },
+      })
+
+      expect(observed.snapshotReadAttempted).toBe(true)
+      expect(observed.snapshotReadSession).toBe(true)
+      expect(observed.applicationHookSession).toBe(true)
+      expect(
+        await transactionHandle.payload.findByID({
+          collection: 'transaction-checks',
+          id: created.id,
+        }),
+      ).toMatchObject({ title: 'Updated' })
+    } finally {
+      await transactionHandle.destroy()
+    }
   })
 
   it('dispatches deletes and keeps writes successful when delivery fails', async () => {

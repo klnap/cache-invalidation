@@ -36,7 +36,7 @@ const seedPublicBefore = (args: RevalidateArgs) => {
       ? localization.locales.map((locale) => (typeof locale === 'string' ? locale : locale.code))
       : ['en']
   for (const locale of locales) store[`${snapshotKey(type, slug, id)}\u0000${locale}`] = snapshot
-  req.context.__klnapRevalidationPublicSnapshots = store
+  req.context.__cacheInvalidationPublicSnapshots = store
 }
 
 const runHookUnflushed = (
@@ -107,14 +107,18 @@ describe('docsContentEqual / shouldSkipUnchangedLocale', () => {
         {
           description: {
             root: {
-              children: [{ id: 'aaa', type: 'text', text: 'Hallo' }],
+              type: 'root',
+              version: 1,
+              children: [{ id: 'aaa', type: 'text', version: 1, text: 'Hallo' }],
             },
           },
         },
         {
           description: {
             root: {
-              children: [{ id: 'bbb', type: 'text', text: 'Hallo' }],
+              type: 'root',
+              version: 1,
+              children: [{ id: 'bbb', type: 'text', version: 1, text: 'Hallo' }],
             },
           },
         },
@@ -125,17 +129,30 @@ describe('docsContentEqual / shouldSkipUnchangedLocale', () => {
         {
           description: {
             root: {
-              children: [{ id: 'aaa', type: 'text', text: 'Hallo' }],
+              type: 'root',
+              version: 1,
+              children: [{ id: 'aaa', type: 'text', version: 1, text: 'Hallo' }],
             },
           },
         },
         {
           description: {
             root: {
-              children: [{ id: 'bbb', type: 'text', text: 'Tschüss' }],
+              type: 'root',
+              version: 1,
+              children: [{ id: 'bbb', type: 'text', version: 1, text: 'Tschüss' }],
             },
           },
         },
+      ),
+    ).toBe(false)
+  })
+
+  it('detects meaningful nested identifiers outside a Lexical editor state', () => {
+    expect(
+      docsContentEqual(
+        { metadata: { nested: { id: 'old', value: 'same' } } },
+        { metadata: { nested: { id: 'new', value: 'same' } } },
       ),
     ).toBe(false)
   })
@@ -491,11 +508,14 @@ describe('revalidate', () => {
 
     expect(findByID).toHaveBeenCalled()
     const options = findByID.mock.calls.map(([value]) => value as Record<string, unknown>)
-    expect(
-      options.every(
-        (value) => (value.req as { transactionID?: string }).transactionID === 'transaction-1',
-      ),
-    ).toBe(true)
+    const transactionIDs = await Promise.all(
+      options.map(async (value) => {
+        const transactionID = (value.req as { transactionID?: string | Promise<string> })
+          .transactionID
+        return transactionID
+      }),
+    )
+    expect(transactionIDs.every((transactionID) => transactionID === 'transaction-1')).toBe(true)
     expect(
       options.every(
         (value) =>
@@ -506,7 +526,7 @@ describe('revalidate', () => {
       ),
     ).toBe(true)
     expect(
-      (req.context as Record<string, unknown>).__klnapRevalidationPublicSnapshots,
+      (req.context as Record<string, unknown>).__cacheInvalidationPublicSnapshots,
     ).toBeDefined()
   })
 

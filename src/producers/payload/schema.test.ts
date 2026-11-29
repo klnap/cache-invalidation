@@ -36,7 +36,6 @@ describe('changesToRevalidationEvents', () => {
       source,
       type: 'payload.collection.projects',
       datacontenttype: 'application/json',
-      dataschema: 'urn:klnap:revalidation:resource-change:v1',
       data: {
         operation: 'update',
         before: { id: '1', locale: 'en', slug: 'old' },
@@ -54,6 +53,27 @@ describe('changesToRevalidationEvents', () => {
     })
     expect(events[0]?.id).toMatch(/^rev_[0-9a-f-]{36}$/)
     expect(events[0]?.time).toBeTruthy()
+    expect(events[0]).not.toHaveProperty('dataschema')
+  })
+
+  it('includes an explicitly configured application schema URI', () => {
+    const [event] = changesToRevalidationEvents(
+      [
+        {
+          type: 'collection',
+          slug: 'projects',
+          operation: 'update',
+          locale: 'en',
+          doc: { id: '1' },
+          before: { id: '1' },
+          after: { id: '1', title: 'Updated' },
+        },
+      ],
+      source,
+      'https://example.com/schemas/resource-change/v1',
+    )
+
+    expect(event?.dataschema).toBe('https://example.com/schemas/resource-change/v1')
   })
 
   it('returns an empty batch for an empty change set', () => {

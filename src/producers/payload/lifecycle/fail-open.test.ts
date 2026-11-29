@@ -23,7 +23,7 @@ describe('read errors while building an event', () => {
         },
         locale: 'en',
         context: {
-          __klnapRevalidationPublicSnapshots: Object.assign(Object.create(null), {
+          __cacheInvalidationPublicSnapshots: Object.assign(Object.create(null), {
             [`${snapshotKey('collection', 'pages', 1)}\u0000en`]: {
               id: 1,
               slug: 'a',

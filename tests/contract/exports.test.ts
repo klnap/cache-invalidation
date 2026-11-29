@@ -15,7 +15,6 @@ const publicExports = {
     'matchesEventSelector',
     'parseCloudEvents',
     'resourceChangeV1DataSchema',
-    'resourceChangeV1DataSchemaUri',
     'serializeCloudEvent',
     'serializeCloudEventBatch',
     'validateStandardSchema',

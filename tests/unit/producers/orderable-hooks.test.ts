@@ -6,16 +6,16 @@ describe('cacheInvalidationOrderableHooks', () => {
     const hooks = cacheInvalidationOrderableHooks()
     const req = { context: {} as Record<string, unknown> }
     hooks.beforeWrite(req, { orderScope: 'global' })
-    expect(req.context.__revalidationAllLocales).toBe(true)
-    expect(req.context.__revalidationOrderOnly).toBe(true)
+    expect(req.context.__cacheInvalidationAllLocales).toBe(true)
+    expect(req.context.__cacheInvalidationOrderOnly).toBe(true)
   })
 
   it('marks a locale reorder as order-only without all-locales', () => {
     const hooks = cacheInvalidationOrderableHooks()
     const req = { context: {} as Record<string, unknown> }
     hooks.beforeWrite(req, { orderScope: 'locale' })
-    expect(req.context.__revalidationAllLocales).toBeUndefined()
-    expect(req.context.__revalidationOrderOnly).toBe(true)
+    expect(req.context.__cacheInvalidationAllLocales).toBeUndefined()
+    expect(req.context.__cacheInvalidationOrderOnly).toBe(true)
   })
 
   it('resolves committed and rolled-back requests without throwing when nothing was queued', async () => {

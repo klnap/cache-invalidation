@@ -68,6 +68,42 @@ describe('cacheInvalidation plugin', () => {
         dispatcher: { dispatch: async () => ({ status: 'accepted' as const, results: [] }) },
       }),
     ).toThrow('source must be an absolute URI')
+    expect(() =>
+      cacheInvalidation({
+        source: 'https://cms.example/schéma',
+        dispatcher: { dispatch: async () => ({ status: 'accepted' as const, results: [] }) },
+      }),
+    ).toThrow('source must be an absolute URI')
+  })
+
+  it('validates an optional application-owned dataschema URI', () => {
+    expect(() =>
+      cacheInvalidation({
+        source,
+        dataschema: 'https://example.com/schemas/resource-change/v1',
+        dispatcher: {
+          dispatch: async () => ({ status: 'accepted' as const, results: [] }),
+        },
+      }),
+    ).not.toThrow()
+    expect(() =>
+      cacheInvalidation({
+        source,
+        dataschema: '/schemas/resource-change/v1',
+        dispatcher: {
+          dispatch: async () => ({ status: 'accepted' as const, results: [] }),
+        },
+      }),
+    ).toThrow('dataschema must be an absolute URI')
+    expect(() =>
+      cacheInvalidation({
+        source,
+        dataschema: 'https://example.com/schéma/v1',
+        dispatcher: {
+          dispatch: async () => ({ status: 'accepted' as const, results: [] }),
+        },
+      }),
+    ).toThrow('dataschema must be an absolute URI')
   })
 
   it('wires hooks from custom.cacheInvalidation only', () => {

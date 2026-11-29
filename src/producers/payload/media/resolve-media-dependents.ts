@@ -2,6 +2,7 @@ import type { Payload, PayloadRequest } from 'payload'
 
 import {
   hasLocaleData,
+  nestedReadRequest,
   type RevalidationChange,
   readCollectionIdentity,
   toTypedLocale,
@@ -96,7 +97,7 @@ export const resolveCollectionDependents = async ({
           page: 1,
           pagination: true,
           sort: 'id',
-          req,
+          req: nestedReadRequest(req),
         })
 
         for (const doc of result.docs) {
@@ -165,7 +166,7 @@ const resolveGlobalDependents = async ({
         depth: 0,
         draft: false,
         overrideAccess: true,
-        req,
+        req: nestedReadRequest(req),
       })) as Record<string, unknown>
 
       const fieldValue = getAtPath(globalDoc, ref.path)

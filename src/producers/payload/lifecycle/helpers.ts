@@ -23,6 +23,7 @@ export { MEDIA_LOCALIZED_KEYS, mediaSharedFieldsEqual } from './media-equality.j
 export { getOperation } from './operation.js'
 export {
   clearPublicBefore,
+  nestedReadRequest,
   projectPayloadSnapshot,
   readPublishedRepresentation,
   takePublicBefore,

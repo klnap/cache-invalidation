@@ -16,18 +16,20 @@ type RevalidationLogger = {
 export const postRevalidationChanges = async ({
   changes,
   source,
+  dataschema,
   logger,
   dispatcher,
 }: {
   changes: RevalidationChange[]
   source: string
+  dataschema?: string
   logger: RevalidationLogger
   dispatcher: Dispatcher
 }): Promise<void> => {
   if (!changes.length) return
 
   try {
-    const events = changesToRevalidationEvents(changes, source)
+    const events = changesToRevalidationEvents(changes, source, dataschema)
     const outcome = await dispatcher.dispatch({ events })
     if (outcome.status !== 'accepted') {
       const errors = outcome.results.flatMap((result) => result.error?.message ?? [])

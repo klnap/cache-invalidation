@@ -20,17 +20,18 @@ type RevalidationLogger = {
 type DeferredChanges = {
   changes: RevalidationChange[]
   source: string
+  dataschema?: string
   logger: RevalidationLogger
   dispatcher: Dispatcher
 }
 
-const DEFERRED_KEY = '__revalidationDeferred'
+const DEFERRED_KEY = '__cacheInvalidationDeferred'
 
 /** Set by writes that are not locale edits (for example a global reorder): dispatch every locale. */
-const ALL_LOCALES_KEY = '__revalidationAllLocales'
+const ALL_LOCALES_KEY = '__cacheInvalidationAllLocales'
 
 /** Set by writes that change only `_order`. */
-const ORDER_ONLY_KEY = '__revalidationOrderOnly'
+const ORDER_ONLY_KEY = '__cacheInvalidationOrderOnly'
 
 export type RevalidationDeferral = {
   /** Dispatches this request's changes. Call only after commit. */
@@ -59,7 +60,8 @@ export const deferRevalidationUntilCommit = (req: DeferredRequest): Revalidation
       const byDispatcher = new Map<Dispatcher, Map<string, DeferredChanges[]>>()
       for (const entry of pending) {
         const bySource = byDispatcher.get(entry.dispatcher) ?? new Map()
-        bySource.set(entry.source, [...(bySource.get(entry.source) ?? []), entry])
+        const destination = `${entry.source}\u0000${entry.dataschema ?? ''}`
+        bySource.set(destination, [...(bySource.get(destination) ?? []), entry])
         byDispatcher.set(entry.dispatcher, bySource)
       }
       for (const bySource of byDispatcher.values()) {
@@ -69,6 +71,7 @@ export const deferRevalidationUntilCommit = (req: DeferredRequest): Revalidation
           await postRevalidationChanges({
             changes: entries.flatMap((entry) => entry.changes),
             source: first.source,
+            ...(first.dataschema === undefined ? {} : { dataschema: first.dataschema }),
             dispatcher: first.dispatcher,
             logger: first.logger,
           })
@@ -91,12 +94,14 @@ export const dispatchRevalidationChanges = async ({
   req,
   changes,
   source,
+  dataschema,
   logger,
   dispatcher,
 }: {
   req: DeferredRequest
   changes: RevalidationChange[]
   source: string
+  dataschema?: string
   logger: RevalidationLogger
   dispatcher: Dispatcher
 }): Promise<void> => {
@@ -115,16 +120,29 @@ export const dispatchRevalidationChanges = async ({
   if (fresh.length === 0) return
 
   if (queue) {
-    queue.push({ changes: fresh, source, logger, dispatcher })
+    queue.push({
+      changes: fresh,
+      source,
+      ...(dataschema === undefined ? {} : { dataschema }),
+      logger,
+      dispatcher,
+    })
     return
   }
-  scheduleBestEffortDispatch({ changes: fresh, source, dispatcher, logger })
+  scheduleBestEffortDispatch({
+    changes: fresh,
+    source,
+    ...(dataschema === undefined ? {} : { dataschema }),
+    dispatcher,
+    logger,
+  })
 }
 
 /** Best-effort dispatch after the hook returns. There is no durable retry or recovery. */
 const scheduleBestEffortDispatch = (args: {
   changes: RevalidationChange[]
   source: string
+  dataschema?: string
   dispatcher: Dispatcher
   logger: RevalidationLogger
 }): void => {

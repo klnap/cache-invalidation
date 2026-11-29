@@ -1,7 +1,7 @@
 import type { CollectionAfterChangeHook, CollectionBeforeDeleteHook } from 'payload'
 
 import type { Dispatcher } from '../../../core/index.js'
-import type { RevalidationChange } from '../lifecycle/helpers.js'
+import { nestedReadRequest, type RevalidationChange } from '../lifecycle/helpers.js'
 import {
   clearPublicBefore,
   dispatchRevalidationChanges,
@@ -29,6 +29,7 @@ import {
 
 type MediaOptions = {
   source: string
+  dataschema?: string
   pluginExcludeFields?: readonly string[]
   pluginCollectionExcludeFields?: Readonly<Record<string, readonly string[]>>
   mediaPluginExcludeFields?: readonly string[]
@@ -87,7 +88,7 @@ const readPublicGlobalRepresentation = async (
   slug: string,
   locale: string,
 ): Promise<Record<string, unknown> | null> => {
-  const publicReq = Object.create(req) as typeof req
+  const publicReq = nestedReadRequest(req)
   Object.defineProperty(publicReq, 'user', { value: undefined, configurable: true })
   const localization = req.payload.config.localization
   try {
@@ -252,6 +253,7 @@ const updateAfterChange = async (
     req,
     changes,
     source: options.source,
+    ...(options.dataschema === undefined ? {} : { dataschema: options.dataschema }),
     logger: req.payload.logger,
     dispatcher,
   })
@@ -334,6 +336,7 @@ export const createRevalidateMediaDependentsBeforeDelete =
         req,
         changes,
         source,
+        ...(options.dataschema === undefined ? {} : { dataschema: options.dataschema }),
         logger: req.payload.logger,
         dispatcher,
       })

@@ -1,5 +1,4 @@
 import type { CloudEvent } from '../../core/cloudevents.js'
-import { resourceChangeV1DataSchemaUri } from '../../core/resource-changed-schema.js'
 import type { RevalidationChange } from './lifecycle/types.js'
 
 const eventTypeFor = (change: RevalidationChange): string => `payload.${change.type}.${change.slug}`
@@ -7,6 +6,7 @@ const eventTypeFor = (change: RevalidationChange): string => `payload.${change.t
 export const changesToRevalidationEvents = (
   changes: RevalidationChange[],
   source: string,
+  dataschema?: string,
 ): CloudEvent[] =>
   changes.map((change) => {
     const { before, after } = change
@@ -20,7 +20,7 @@ export const changesToRevalidationEvents = (
       type: eventTypeFor(change),
       time: new Date().toISOString(),
       datacontenttype: 'application/json',
-      dataschema: resourceChangeV1DataSchemaUri,
+      ...(dataschema === undefined ? {} : { dataschema }),
       data: {
         operation: change.operation,
         before,

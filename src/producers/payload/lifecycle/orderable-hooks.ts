@@ -8,7 +8,7 @@ import {
 type OrderableRequest = { context?: Record<string, unknown> }
 
 /**
- * Structurally compatible with `@klnap/payload-orderable` hooks. Neither package imports the other;
+ * Structurally compatible with Payload Orderable hooks. Neither package imports the other;
  * the host passes this object to `orderable({ hooks })`.
  */
 export type CacheInvalidationOrderableHooks = {
