@@ -195,7 +195,7 @@ jobs:
             if (obsolete.test(declaration)) throw new Error(`Obsolete API in ${file}.`);
           }
           const readme = execFileSync("tar", ["-xOf", tarball, "package/README.md"], { encoding: "utf8" });
-          if (!readme.includes("Declarative, type-safe cache invalidation across applications, with a framework-independent event")) throw new Error("README description is incorrect.");
+          if (!readme.includes("Declarative, type-safe cache invalidation across independent applications, using a framework-independent CloudEvents protocol")) throw new Error("README description is incorrect.");
           console.log(`Verified ${release.name}@${release.version} with ${publicDeclarations.length} declarations.`);
           NODE
 
