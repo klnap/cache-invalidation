@@ -8,6 +8,12 @@ Its first normal feature release is planned as `0.1.0`, after the initial `0.0.0
 
 ## Historical `@klnap/revalidation` releases
 
+## 0.1.0
+
+### Minor Changes
+
+- e010767: Start the renamed package's first normal feature release after the initial 0.0.0 staged package is approved.
+
 ## 0.5.7
 
 ### Patch Changes
