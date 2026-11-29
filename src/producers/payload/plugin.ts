@@ -1,10 +1,12 @@
 import type { CollectionConfig, Config, GlobalConfig, Plugin } from 'payload'
 import type { Dispatcher, DispatchInput, DispatchOutcome } from '../../core/index.js'
+import { type HttpDispatcherConfig, http } from '../../dispatchers/http/index.js'
+import { normalizeExcludeFields } from './exclude-fields.js'
 import {
-  buildPluginExcludeFieldsBySlug,
-  normalizeExcludeFields,
-  readRevalidationExcludeFields,
-} from './exclude-fields.js'
+  createCaptureCollectionPublicBeforeChange,
+  createCaptureCollectionPublicBeforeDelete,
+  createCaptureGlobalPublicBeforeChange,
+} from './lifecycle/public-snapshots.js'
 import {
   createCollectionRevalidateAfterChange,
   createCollectionRevalidateAfterDelete,
@@ -24,7 +26,8 @@ import {
 import {
   normalizeCollectionRevalidation,
   normalizeGlobalRevalidation,
-  readRevalidationCustom,
+  normalizeResourceMap,
+  type PayloadRevalidationOptions,
 } from './revalidation-custom.js'
 
 const REVALIDATION_PLUGIN_APPLIED = Symbol('revalidation plugin applied')
@@ -32,7 +35,10 @@ type ConfigWithRevalidationMarker = Config & {
   [REVALIDATION_PLUGIN_APPLIED]?: true
 }
 
-export type DispatcherSelection = Dispatcher | { default: Dispatcher; fallback?: Dispatcher }
+export type DispatcherConfig = Dispatcher | HttpDispatcherConfig
+export type DispatcherSelection =
+  | DispatcherConfig
+  | { default: DispatcherConfig; fallback?: DispatcherConfig }
 
 export type MediaPluginConfig =
   | CollectionConfig
@@ -41,10 +47,7 @@ export type MediaPluginConfig =
       excludeFields?: string[]
     }
 
-export type PluginSchemaExcludeConfig = {
-  /** Replaces plugin `excludeFields` for this slug when CMS schema omits its own list. */
-  excludeFields?: string[]
-}
+export type PluginSchemaExcludeConfig = boolean | PayloadRevalidationOptions
 
 export type PayloadRevalidationPluginConfig = {
   dispatcher: DispatcherSelection
@@ -58,16 +61,24 @@ export type PayloadRevalidationPluginConfig = {
   enabled?: boolean
   /** Default exclude list when schema and per-slug plugin entries omit `excludeFields`. */
   excludeFields?: string[]
-  /** Per collection slug — between CMS `custom` and plugin `excludeFields`. */
+  /** Per collection slug. Local `custom.revalidation` overrides these options. */
   collections?: Record<string, PluginSchemaExcludeConfig>
-  /** Per global slug — same precedence as `collections` for globals. */
+  /** Per global slug. Local `custom.revalidation` overrides these options. */
   globals?: Record<string, PluginSchemaExcludeConfig>
 }
 
-const resolveDispatcher = (selection: DispatcherSelection): Dispatcher => {
+const resolveDispatcherConfig = (selection: DispatcherConfig): Dispatcher => {
   if ('dispatch' in selection && typeof selection.dispatch === 'function') return selection
+  if ('targets' in selection && selection.targets && typeof selection.targets === 'object') {
+    return http(selection)
+  }
+  throw new TypeError('revalidation: dispatcher must implement Dispatcher or HTTP config contract')
+}
+
+const resolveDispatcher = (selection: DispatcherSelection): Dispatcher => {
   if ('default' in selection) {
-    const { default: primary, fallback } = selection
+    const primary = resolveDispatcherConfig(selection.default)
+    const fallback = selection.fallback ? resolveDispatcherConfig(selection.fallback) : undefined
     if (!fallback) return primary
 
     return {
@@ -83,7 +94,7 @@ const resolveDispatcher = (selection: DispatcherSelection): Dispatcher => {
       },
     }
   }
-  throw new TypeError('revalidation: dispatcher must implement the Dispatcher contract')
+  return resolveDispatcherConfig(selection)
 }
 
 const appendHook = <T>(existing: T[] | T | undefined, hook: T): T[] => {
@@ -118,53 +129,15 @@ const resolveMediaPluginConfig = (media?: MediaPluginConfig) => {
 }
 
 const validateRevalidationExcludeFieldsOnConfig = (
-  incoming: Config,
+  collections: Readonly<Record<string, true | PayloadRevalidationOptions>>,
+  globals: Readonly<Record<string, true | PayloadRevalidationOptions>>,
   pluginExcludeFields?: readonly string[],
-  pluginCollectionExcludeFields?: Readonly<Record<string, readonly string[]>>,
-  pluginGlobalExcludeFields?: Readonly<Record<string, readonly string[]>>,
   mediaPluginExcludeFields?: readonly string[],
-  mediaSlug?: string,
 ): void => {
-  if (pluginExcludeFields?.length) {
-    normalizeExcludeFields(pluginExcludeFields)
-  }
-  for (const [slug, paths] of Object.entries(pluginCollectionExcludeFields ?? {})) {
-    const collection = (incoming.collections ?? []).find((c) => c.slug === slug)
-    const meta = collection ? readRevalidationCustom(collection.custom) : null
-    const identifiers =
-      meta && meta !== true ? normalizeCollectionRevalidation(meta).identifiers : []
-    normalizeExcludeFields(paths, { identifiers })
-  }
-  for (const paths of Object.values(pluginGlobalExcludeFields ?? {})) {
-    normalizeExcludeFields(paths)
-  }
-  if (mediaPluginExcludeFields?.length) {
-    normalizeExcludeFields(mediaPluginExcludeFields)
-  }
-
-  for (const collection of incoming.collections ?? []) {
-    const meta = readRevalidationCustom(collection.custom)
-    const identifiers =
-      meta && meta !== true ? normalizeCollectionRevalidation(meta).identifiers : []
-    const explicit = readRevalidationExcludeFields(collection.custom)
-    if (explicit !== undefined) {
-      normalizeExcludeFields(explicit, { identifiers })
-    }
-  }
-
-  for (const global of incoming.globals ?? []) {
-    const explicit = readRevalidationExcludeFields(global.custom)
-    if (explicit !== undefined) {
-      normalizeExcludeFields(explicit)
-    }
-  }
-
-  if (mediaSlug) {
-    const mediaCollection = (incoming.collections ?? []).find((c) => c.slug === mediaSlug)
-    const explicit = readRevalidationExcludeFields(mediaCollection?.custom)
-    if (explicit !== undefined) {
-      normalizeExcludeFields(explicit)
-    }
+  if (pluginExcludeFields?.length) normalizeExcludeFields(pluginExcludeFields)
+  if (mediaPluginExcludeFields?.length) normalizeExcludeFields(mediaPluginExcludeFields)
+  for (const options of [...Object.values(collections), ...Object.values(globals)]) {
+    if (options !== true && options.excludeFields) normalizeExcludeFields(options.excludeFields)
   }
 }
 
@@ -183,20 +156,16 @@ export function revalidation(config: PayloadRevalidationPluginConfig): Plugin {
   }
   const dispatcher = resolvedDispatcher
   const pluginExcludeFields = config.excludeFields
-  const pluginCollectionExcludeFields = buildPluginExcludeFieldsBySlug(config.collections)
-  const pluginGlobalExcludeFields = buildPluginExcludeFieldsBySlug(config.globals)
   const { collection: mediaCollectionOverride, excludeFields: mediaPluginExcludeFields } =
     resolveMediaPluginConfig(config.media)
   const hookOptions: RevalidationHookOptions = {
     source: config.source,
     pluginExcludeFields,
-    pluginCollectionExcludeFields,
-    pluginGlobalExcludeFields,
   }
   const mediaHookOptions = {
     source: config.source,
     pluginExcludeFields,
-    pluginCollectionExcludeFields,
+    pluginCollectionExcludeFields: undefined,
     mediaPluginExcludeFields,
   }
 
@@ -208,26 +177,44 @@ export function revalidation(config: PayloadRevalidationPluginConfig): Plugin {
 
     const mediaSlug = resolveMediaSlug(incoming, mediaCollectionOverride)
 
+    const collectionOptions = normalizeResourceMap(config.collections, incoming.collections ?? [])
+    const globalOptions = normalizeResourceMap(config.globals, incoming.globals ?? [])
     validateRevalidationExcludeFieldsOnConfig(
-      incoming,
+      collectionOptions,
+      globalOptions,
       pluginExcludeFields,
-      pluginCollectionExcludeFields,
-      pluginGlobalExcludeFields,
       mediaPluginExcludeFields,
-      mediaSlug,
     )
+    hookOptions.collections = collectionOptions
+    hookOptions.globals = globalOptions
 
     const mirrorPublishAllLocalesToReq = mirrorPublishAllLocalesFlagsToReq()
     const preserveLocalesBeforeChange = preserveLocalesOnPublishAll()
     const restoreLocalesAfterChange = restoreLocalesAfterPublishAll()
     const collectionAfterChange = createCollectionRevalidateAfterChange(dispatcher, hookOptions)
     const collectionAfterDelete = createCollectionRevalidateAfterDelete(dispatcher, hookOptions)
+    const captureCollectionBeforeChange = createCaptureCollectionPublicBeforeChange()
+    const captureCollectionBeforeDelete = createCaptureCollectionPublicBeforeDelete()
+    const captureGlobalBeforeChange = createCaptureGlobalPublicBeforeChange()
     const globalAfterChange = createGlobalRevalidateAfterChange(dispatcher, hookOptions)
+    const mediaRevalidationOptions = {
+      ...mediaHookOptions,
+      pluginCollectionExcludeFields: Object.fromEntries(
+        Object.entries(collectionOptions).flatMap(([slug, options]) =>
+          options !== true && options.excludeFields ? [[slug, options.excludeFields]] : [],
+        ),
+      ),
+      collections: collectionOptions,
+    }
     const mediaAfterChange = createRevalidateMediaDependentsAfterChange(
       dispatcher,
-      mediaHookOptions,
+      mediaRevalidationOptions,
     )
-    const mediaBeforeDelete = createRevalidateMediaDependentsBeforeDelete(dispatcher, config.source)
+    const mediaBeforeDelete = createRevalidateMediaDependentsBeforeDelete(
+      dispatcher,
+      config.source,
+      mediaRevalidationOptions,
+    )
 
     const collections = (incoming.collections ?? []).map((collection: CollectionConfig) => {
       if (mediaSlug && collection.slug === mediaSlug) {
@@ -235,13 +222,29 @@ export function revalidation(config: PayloadRevalidationPluginConfig): Plugin {
           ...collection,
           hooks: {
             ...collection.hooks,
+            beforeChange: [
+              captureCollectionBeforeChange,
+              ...(collection.hooks?.beforeChange
+                ? Array.isArray(collection.hooks.beforeChange)
+                  ? collection.hooks.beforeChange
+                  : [collection.hooks.beforeChange]
+                : []),
+            ],
             afterChange: appendHook(collection.hooks?.afterChange, mediaAfterChange),
-            beforeDelete: appendHook(collection.hooks?.beforeDelete, mediaBeforeDelete),
+            beforeDelete: [
+              captureCollectionBeforeDelete,
+              ...(collection.hooks?.beforeDelete
+                ? Array.isArray(collection.hooks.beforeDelete)
+                  ? collection.hooks.beforeDelete
+                  : [collection.hooks.beforeDelete]
+                : []),
+              mediaBeforeDelete,
+            ],
           },
         }
       }
 
-      const meta = readRevalidationCustom(collection.custom)
+      const meta = collectionOptions[collection.slug]
       if (!meta) return collection
 
       const opts = normalizeCollectionRevalidation(meta)
@@ -253,7 +256,10 @@ export function revalidation(config: PayloadRevalidationPluginConfig): Plugin {
             collection.hooks?.beforeOperation,
             mirrorPublishAllLocalesToReq,
           ),
-          beforeChange: prependHook(collection.hooks?.beforeChange, preserveLocalesBeforeChange),
+          beforeChange: [
+            captureCollectionBeforeChange,
+            ...prependHook(collection.hooks?.beforeChange, preserveLocalesBeforeChange),
+          ],
         },
       }
       if (opts.hooks.includes('afterChange')) {
@@ -274,6 +280,14 @@ export function revalidation(config: PayloadRevalidationPluginConfig): Plugin {
           ...next,
           hooks: {
             ...next.hooks,
+            beforeDelete: [
+              captureCollectionBeforeDelete,
+              ...(next.hooks?.beforeDelete
+                ? Array.isArray(next.hooks.beforeDelete)
+                  ? next.hooks.beforeDelete
+                  : [next.hooks.beforeDelete]
+                : []),
+            ],
             afterDelete: appendHook(next.hooks?.afterDelete, collectionAfterDelete),
           },
         }
@@ -282,7 +296,7 @@ export function revalidation(config: PayloadRevalidationPluginConfig): Plugin {
     })
 
     const globals = (incoming.globals ?? []).map((global: GlobalConfig) => {
-      const meta = readRevalidationCustom(global.custom)
+      const meta = globalOptions[global.slug]
       if (!meta) return global
 
       const opts = normalizeGlobalRevalidation(meta)
@@ -293,7 +307,10 @@ export function revalidation(config: PayloadRevalidationPluginConfig): Plugin {
         hooks: {
           ...global.hooks,
           beforeOperation: prependHook(global.hooks?.beforeOperation, mirrorPublishAllLocalesToReq),
-          beforeChange: prependHook(global.hooks?.beforeChange, preserveLocalesBeforeChange),
+          beforeChange: [
+            captureGlobalBeforeChange,
+            ...prependHook(global.hooks?.beforeChange, preserveLocalesBeforeChange),
+          ],
           afterChange: appendRevalidationAfterChange(
             global.hooks?.afterChange,
             restoreLocalesAfterChange,

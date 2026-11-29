@@ -1,9 +1,5 @@
 import type { CollectionConfig } from 'payload'
-import {
-  normalizeCollectionRevalidation,
-  type RevalidationIdentifierField,
-  readRevalidationCustom,
-} from '../revalidation-custom.js'
+import type { RevalidationIdentifierField } from '../revalidation-custom.js'
 import { isIdentifierPathLocalized, readIdentifierAtPath } from './identifier-field.js'
 
 /** Identifier values of one document in one locale, keyed by configured field path. */
@@ -69,13 +65,8 @@ export const readCollectionIdentity = ({
   locale: string
   doc: Record<string, unknown>
 }): { routeSlug?: string; identifiers?: Record<string, string> } => {
-  const meta = readRevalidationCustom(collection.custom)
-  const paths = meta ? normalizeCollectionRevalidation(meta).identifiers : []
-  if (paths.length === 0) {
-    const slug = typeof doc.slug === 'string' && doc.slug.length > 0 ? doc.slug : undefined
-    return slug ? { routeSlug: slug } : {}
-  }
-  const values = readIdentifierValues({ collection, paths, doc, locale })
-  const identifiers = definedIdentifiers(values)
-  return { routeSlug: values[paths[0] as string], identifiers }
+  void collection
+  void locale
+  const slug = typeof doc.slug === 'string' && doc.slug.length > 0 ? doc.slug : undefined
+  return slug ? { routeSlug: slug } : {}
 }

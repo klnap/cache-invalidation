@@ -1,5 +1,5 @@
 import type { Dispatcher } from '../../../core/index.js'
-import { changesToRevalidationEvent } from '../schema.js'
+import { changesToRevalidationEvents } from '../schema.js'
 import { revalidationLogError } from './log.js'
 import type { RevalidationChange } from './types.js'
 
@@ -27,7 +27,7 @@ export const postRevalidationChanges = async ({
   if (!changes.length) return
 
   try {
-    const events = [changesToRevalidationEvent(changes, source)]
+    const events = changesToRevalidationEvents(changes, source)
     const outcome = await dispatcher.dispatch({ events })
     if (outcome.status !== 'accepted') {
       const errors = outcome.results.flatMap((result) => result.error?.message ?? [])

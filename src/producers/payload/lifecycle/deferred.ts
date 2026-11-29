@@ -163,13 +163,12 @@ export const isRevalidationOrderOnly = (req: DeferredRequest): boolean =>
   req.context?.[ORDER_ONLY_KEY] === true
 
 const changeKey = (change: RevalidationChange): string =>
-  // routeSlug is part of the identity: a slug change dispatches the old and the new route for one doc.
   [
     change.type,
     change.slug,
     change.locale,
     String(change.doc.id),
     change.operation,
-    change.routeSlug ?? '',
-    JSON.stringify(change.identifiers ?? null),
+    JSON.stringify(change.before ?? null),
+    JSON.stringify(change.after ?? null),
   ].join('\u0000')

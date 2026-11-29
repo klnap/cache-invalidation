@@ -9,6 +9,7 @@ export {
   revalidationOrderableHooks,
 } from './lifecycle/orderable-hooks.js'
 export {
+  type DispatcherConfig,
   type DispatcherSelection,
   type MediaPluginConfig,
   type PayloadRevalidationPluginConfig,
@@ -17,6 +18,5 @@ export {
 } from './plugin.js'
 export type {
   PayloadRevalidationCustom,
-  RevalidationIdentifier,
-  RevalidationIdentifierField,
+  PayloadRevalidationOptions,
 } from './revalidation-custom.js'

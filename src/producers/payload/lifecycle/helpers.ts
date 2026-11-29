@@ -2,6 +2,14 @@
 
 export { dispatchRevalidationChanges } from './deferred.js'
 export { postRevalidationChanges } from './dispatch.js'
+export {
+  clearPublicBefore,
+  projectPayloadSnapshot,
+  readPublishedRepresentation,
+  readPublicSnapshot,
+  takePublicBefore,
+} from './public-snapshots.js'
+export type { PublicSnapshot } from './public-snapshots.js'
 export { docsContentEqual, hasLocaleData } from './doc-content.js'
 export { isUnpublishedStatus } from './draft-status.js'
 export { readCollectionIdentity } from './identifiers.js'
