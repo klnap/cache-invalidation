@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'bun:test'
-import { parseCloudEvents, type CloudEvent } from '../../../src/core/cloudevents.ts'
+import { type CloudEvent, parseCloudEvents } from '../../../src/core/cloudevents.ts'
 
 const event: CloudEvent = {
   specversion: '1.0',
@@ -34,12 +34,12 @@ describe('parseCloudEvents', () => {
     expect(() => parseCloudEvents(event, 'application/cloudevents-batch+json')).toThrow()
   })
 
-  it('rejects missing required attributes and missing data', () => {
+  it('rejects missing required attributes and accepts omitted optional data', () => {
     const { source: _source, ...withoutSource } = event
     const { data: _data, ...withoutData } = event
 
     expect(() => parseCloudEvents(withoutSource, 'application/cloudevents+json')).toThrow()
-    expect(() => parseCloudEvents(withoutData, 'application/cloudevents+json')).toThrow()
+    expect(parseCloudEvents(withoutData, 'application/cloudevents+json')).toEqual([withoutData])
   })
 
   it('rejects non-JSON content and unsupported CloudEvents versions', () => {
@@ -64,7 +64,7 @@ describe('parseCloudEvents', () => {
     ).toHaveLength(1)
   })
 
-  it('rejects invalid extension attributes and non-JSON data content types', () => {
+  it('rejects invalid extension attributes and malformed data content types', () => {
     expect(() =>
       parseCloudEvents({ ...event, TraceId: 'abc' }, 'application/cloudevents+json'),
     ).toThrow()
@@ -72,16 +72,19 @@ describe('parseCloudEvents', () => {
       parseCloudEvents({ ...event, traceid: { value: 'abc' } }, 'application/cloudevents+json'),
     ).toThrow()
     expect(() =>
-      parseCloudEvents({ ...event, datacontenttype: 'text/plain' }, 'application/cloudevents+json'),
+      parseCloudEvents(
+        { ...event, datacontenttype: 'not a media type' },
+        'application/cloudevents+json',
+      ),
     ).toThrow()
   })
 
-  it('rejects malformed RFC 3339 timestamps and null optional attributes', () => {
+  it('rejects malformed RFC 3339 timestamps and accepts null optional attributes', () => {
     expect(() =>
       parseCloudEvents({ ...event, time: '2026-02-30T12:00:00Z' }, 'application/cloudevents+json'),
     ).toThrow()
-    expect(() =>
+    expect(
       parseCloudEvents({ ...event, subject: null }, 'application/cloudevents+json'),
-    ).toThrow()
+    ).toHaveLength(1)
   })
 })
