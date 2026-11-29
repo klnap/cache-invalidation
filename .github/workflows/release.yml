@@ -84,6 +84,7 @@ jobs:
     outputs:
       pack-dir-artifact-id: ${{ steps.pack.outputs.pack-dir-artifact-id }}
       source-sha: ${{ github.sha }}
+      release-version: ${{ steps.verify.outputs.version }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -150,6 +151,7 @@ jobs:
           run-id: ${{ github.run_id }}
 
       - name: Verify the exact packed release artifact
+        id: verify
         env:
           PACK_DIR: ${{ runner.temp }}/changesets-pack
           EXPECTED_REPOSITORY: ${{ github.server_url }}/${{ github.repository }}.git
@@ -157,13 +159,14 @@ jobs:
           node --input-type=module <<'NODE'
           import { createHash } from "node:crypto";
           import { execFileSync } from "node:child_process";
-          import { readFileSync } from "node:fs";
+          import { appendFileSync, readFileSync } from "node:fs";
           import path from "node:path";
           const root = process.env.PACK_DIR;
           const plan = JSON.parse(readFileSync(path.join(root, "publish-plan.json"), "utf8"));
           const releases = plan.plan.flat().filter((release) => release.kind === "publish");
           if (releases.length !== 1) throw new Error(`Expected one package tarball, found ${releases.length}.`);
           const release = releases[0];
+          if (!/^\d+\.\d+\.\d+$/u.test(release.version)) throw new Error(`Expected a stable release version, found ${release.version}.`);
           const tarball = path.join(root, release.tarball.path);
           const bytes = readFileSync(tarball);
           const integrity = `sha256-${createHash("sha256").update(bytes).digest("base64")}`;
@@ -196,10 +199,11 @@ jobs:
           }
           const readme = execFileSync("tar", ["-xOf", tarball, "package/README.md"], { encoding: "utf8" });
           if (!readme.includes("Declarative, type-safe cache invalidation across independent applications, using a framework-independent CloudEvents protocol")) throw new Error("README description is incorrect.");
+          appendFileSync(process.env.GITHUB_OUTPUT, `version=${release.version}\n`);
           console.log(`Verified ${release.name}@${release.version} with ${publicDeclarations.length} declarations.`);
           NODE
 
-  stage:
+  publish:
     needs: [prepare, pack]
     if: needs.prepare.outputs.mode == 'publish'
     runs-on: ubuntu-24.04
@@ -241,13 +245,15 @@ jobs:
           repository: ${{ github.repository }}
           run-id: ${{ github.run_id }}
 
-      - name: Stage the exact verified package artifact
+      - name: Publish the exact verified package artifact using npm Trusted Publishing
+        id: publish
         env:
           PACK_DIR: ${{ runner.temp }}/changesets-pack
         run: |
           node --input-type=module <<'NODE'
           import { execFileSync } from "node:child_process";
           import { appendFileSync, readFileSync } from "node:fs";
+          import { createHash } from "node:crypto";
           import path from "node:path";
           const root = process.env.PACK_DIR;
           const plan = JSON.parse(readFileSync(path.join(root, "publish-plan.json"), "utf8"));
@@ -255,33 +261,49 @@ jobs:
           if (releases.length !== 1) throw new Error(`Expected one package artifact, found ${releases.length}.`);
           const release = releases[0];
           if (release.name !== "@klnap/cache-invalidation") throw new Error(`Unexpected package: ${release.name}.`);
-          if (release.version === "0.0.0") throw new Error("Stage the 0.0.0 bootstrap manually; it must be approved before normal Changesets releases.");
+          if (release.version === "0.0.0") throw new Error("The staged 0.0.0 bootstrap is a one-time setup; normal Changesets versions publish directly through Trusted Publishing.");
           const publishedBootstrapResult = JSON.parse(execFileSync("npm", ["view", "@klnap/cache-invalidation@0.0.0", "version", "--json"], { encoding: "utf8" }));
           const publishedBootstrap = Array.isArray(publishedBootstrapResult) ? publishedBootstrapResult[0] : publishedBootstrapResult;
-          if (publishedBootstrap !== "0.0.0") throw new Error("Approve and publish the 0.0.0 bootstrap before staging normal releases.");
+          if (publishedBootstrap !== "0.0.0") throw new Error("Publish the 0.0.0 bootstrap before normal Changesets releases.");
           const tarball = path.join(root, release.tarball.path);
+          const bytes = readFileSync(tarball);
+          const integrity = `sha512-${createHash("sha512").update(bytes).digest("base64")}`;
+          const shasum = createHash("sha1").update(bytes).digest("hex");
           const pkg = JSON.parse(execFileSync("tar", ["-xOf", tarball, "package/package.json"], { encoding: "utf8" }));
           if (pkg.name !== release.name || pkg.version !== release.version) throw new Error("Tarball identity does not match the Changesets release plan.");
-          const output = execFileSync("npm", ["stage", "publish", tarball, "--access", "public", "--provenance", "--json"], { encoding: "utf8", stdio: ["ignore", "pipe", "inherit"] });
-          const result = JSON.parse(output);
-          const details = result[release.name] ?? result;
-          if (details.name !== release.name || details.version !== release.version || !details.stageId || !details.integrity) throw new Error("npm did not return a complete staged artifact record.");
+          execFileSync("npm", ["publish", tarball, "--access", "public", "--provenance", "--registry", "https://registry.npmjs.org/"], { stdio: "inherit" });
+          appendFileSync(process.env.GITHUB_OUTPUT, `integrity=${integrity}\nshasum=${shasum}\n`);
           const summary = [
-            `## npm staged package`,
-            `- Package: \`${details.name}@${details.version}\``,
-            `- Stage ID: \`${details.stageId}\``,
-            `- Tarball integrity: \`${details.integrity}\``,
+            `## npm publication`,
+            `- Package: \`${release.name}@${release.version}\``,
+            `- Tarball integrity: \`${integrity}\``,
+            `- Tarball SHA-1: \`${shasum}\``,
             `- Source commit: \`${process.env.GITHUB_SHA}\``,
             `- Intended dist-tag: \`latest\``,
-            `- Status: awaiting maintainer review and npm 2FA approval`,
-            `- No Git tag or GitHub Release was created while this package is staged.`,
+            `- Published through npm Trusted Publishing (OIDC) with provenance.`,
           ].join("\n");
           appendFileSync(process.env.GITHUB_STEP_SUMMARY, `${summary}\n`);
-          console.log(`Staged ${release.name}@${release.version} from ${process.env.GITHUB_SHA}. A maintainer must inspect and approve it in npm.`);
+          console.log(`Published ${release.name}@${release.version} from ${process.env.GITHUB_SHA} using npm Trusted Publishing.`);
           NODE
 
+    outputs:
+      integrity: ${{ steps.publish.outputs.integrity }}
+      shasum: ${{ steps.publish.outputs.shasum }}
+
+  metadata:
+    needs: [prepare, pack, publish]
+    if: needs.prepare.outputs.mode == 'publish' && needs.publish.result == 'success'
+    uses: $/.github/workflows/release-metadata.yml
+    with:
+      version: ${{ needs.pack.outputs.release-version }}
+      source_sha: ${{ github.sha }}
+      integrity: ${{ needs.publish.outputs.integrity }}
+      shasum: ${{ needs.publish.outputs.shasum }}
+    permissions:
+      contents: write
+
   outcome:
-    needs: [prepare, version, pack, stage]
+    needs: [prepare, version, pack, publish, metadata]
     if: always()
     runs-on: ubuntu-24.04
     permissions:
@@ -301,6 +323,7 @@ jobs:
           RELEASE_MODE: ${{ needs.prepare.outputs.mode }}
           VERSION_RESULT: ${{ needs.version.result }}
           PACK_RESULT: ${{ needs.pack.result }}
-          STAGE_RESULT: ${{ needs.stage.result }}
-          STAGED: ${{ needs.stage.result == 'success' && 'true' || '' }}
+          PUBLISH_RESULT: ${{ needs.publish.result }}
+          METADATA_RESULT: ${{ needs.metadata.result }}
+          PUBLISHED: ${{ needs.publish.result == 'success' && needs.metadata.result == 'success' && 'true' || '' }}
         run: bun run scripts/release-outcome.ts

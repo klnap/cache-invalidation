@@ -154,7 +154,7 @@ Concrete path templates interpolate typed parameters. Native `[routePattern, 'pa
 
 Payload hooks ordinarily run before the database transaction commits. HTTP delivery is best effort: retries may duplicate events, and process failure can lose them. This package does not provide durable delivery, exactly-once processing, or atomic invalidation. See [reliability](./docs/reliability.md) and [security](./docs/security.md).
 
-The renamed package starts a separate version history at `0.0.0`. Its initial package is submitted through npm Staged Publishing; the first normal Changesets feature release is `0.1.0`. Staged artifacts remain unavailable until a maintainer reviews and approves them with npm two-factor authentication. See the [migration and release guide](./docs/migration/0.5.x-to-0.0.0.md).
+The renamed package starts a separate version history at `0.0.0`. The initial bootstrap uses npm Staged Publishing; normal Changesets releases publish directly from GitHub Actions through npm Trusted Publishing (OIDC), with provenance and automatic GitHub release metadata. See the [migration and release guide](./docs/migration/0.5.x-to-0.0.0.md).
 
 ## Documentation
 

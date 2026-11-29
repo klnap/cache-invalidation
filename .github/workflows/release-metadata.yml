@@ -1,6 +1,20 @@
 name: Finalize published release metadata
 
 on:
+  workflow_call:
+    inputs:
+      version:
+        required: true
+        type: string
+      source_sha:
+        required: true
+        type: string
+      integrity:
+        required: false
+        type: string
+      shasum:
+        required: false
+        type: string
   workflow_dispatch:
     inputs:
       version:
@@ -8,8 +22,16 @@ on:
         required: true
         type: string
       source_sha:
-        description: Full Git commit SHA recorded when the staged artifact was built
+        description: Full Git commit SHA used to build the published artifact
         required: true
+        type: string
+      integrity:
+        description: Expected npm tarball integrity (optional for manual recovery)
+        required: false
+        type: string
+      shasum:
+        description: Expected npm tarball SHA-1 (optional for manual recovery)
+        required: false
         type: string
 
 permissions: {}
@@ -35,6 +57,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           RELEASE_VERSION: ${{ inputs.version }}
           RELEASE_SOURCE_SHA: ${{ inputs.source_sha }}
+          RELEASE_EXPECTED_INTEGRITY: ${{ inputs.integrity }}
+          RELEASE_EXPECTED_SHASUM: ${{ inputs.shasum }}
         run: |
           node --input-type=module <<'NODE'
           import { execFileSync } from 'node:child_process'
@@ -47,13 +71,50 @@ jobs:
           if (!/^[0-9a-f]{40}$/u.test(sourceSha)) throw new Error('Provide the full 40-character source commit SHA.')
           execFileSync('git', ['cat-file', '-e', `${sourceSha}^{commit}`])
           execFileSync('git', ['merge-base', '--is-ancestor', sourceSha, 'origin/main'])
-          const response = await fetch('https://registry.npmjs.org/@klnap%2fcache-invalidation')
-          if (!response.ok) throw new Error(`npm registry lookup failed: HTTP ${response.status}`)
-          const metadata = await response.json()
-          const release = metadata.versions?.[version]
+          const deadline = Date.now() + 10 * 60 * 1000
+          let metadata
+          let release
+          while (Date.now() < deadline) {
+            try {
+              const response = await fetch('https://registry.npmjs.org/@klnap%2fcache-invalidation', { cache: 'no-store' })
+              if (response.status === 404 || response.status === 429 || response.status >= 500) {
+                await new Promise((resolve) => setTimeout(resolve, 10_000))
+                continue
+              }
+              if (!response.ok) throw new Error(`npm registry lookup failed: HTTP ${response.status}`)
+              metadata = await response.json()
+              release = metadata.versions?.[version]
+              if (release && metadata['dist-tags']?.latest === version) break
+            } catch (error) {
+              if (error instanceof Error && error.message.startsWith('npm registry lookup failed:')) throw error
+            }
+            await new Promise((resolve) => setTimeout(resolve, 10_000))
+          }
           if (!release?.dist?.integrity) throw new Error(`npm does not show a published ${pkg.name}@${version} artifact.`)
           if (metadata['dist-tags']?.latest !== version) throw new Error(`The npm latest dist-tag is ${metadata['dist-tags']?.latest}; expected ${version}.`)
-          if (release.gitHead && release.gitHead !== sourceSha) throw new Error(`The npm gitHead ${release.gitHead} does not match the staged source commit.`)
+          if (process.env.RELEASE_EXPECTED_INTEGRITY && release.dist.integrity !== process.env.RELEASE_EXPECTED_INTEGRITY) throw new Error('The npm tarball integrity does not match the published artifact.')
+          if (process.env.RELEASE_EXPECTED_SHASUM && release.dist.shasum !== process.env.RELEASE_EXPECTED_SHASUM) throw new Error('The npm tarball SHA-1 does not match the published artifact.')
+          if (release.gitHead && release.gitHead !== sourceSha) throw new Error(`The npm gitHead ${release.gitHead} does not match the artifact source commit.`)
+          NODE
+
+      - name: Verify npm registry signatures and provenance
+        env:
+          RELEASE_VERSION: ${{ inputs.version }}
+        run: | # zizmor: ignore[adhoc-packages] install the exact published artifact to verify its registry signatures and provenance
+          install_dir="$RUNNER_TEMP/npm-provenance-check"
+          mkdir -p "$install_dir"
+          npm install --prefix "$install_dir" --ignore-scripts --no-audit --no-fund "@klnap/cache-invalidation@$RELEASE_VERSION"
+          npm audit signatures --prefix "$install_dir"
+
+      - name: Create or verify release tag after registry and provenance checks
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_VERSION: ${{ inputs.version }}
+          RELEASE_SOURCE_SHA: ${{ inputs.source_sha }}
+        run: |
+          node --input-type=module <<'NODE'
+          const version = process.env.RELEASE_VERSION
+          const sourceSha = process.env.RELEASE_SOURCE_SHA
           const tag = `cache-invalidation-v${version}`
           const api = `${process.env.GITHUB_API_URL}/repos/${process.env.GITHUB_REPOSITORY}/git`
           const headers = { authorization: `Bearer ${process.env.GH_TOKEN}`, accept: 'application/vnd.github+json', 'x-github-api-version': '2022-11-28', 'content-type': 'application/json' }
@@ -70,7 +131,7 @@ jobs:
               headers,
               body: JSON.stringify({
                 tag,
-                message: `${pkg.name}@${version}`,
+                message: `@klnap/cache-invalidation@${version}`,
                 object: sourceSha,
                 type: 'commit',
                 tagger: { name: 'github-actions[bot]', email: '41898282+github-actions[bot]@users.noreply.github.com', date: new Date().toISOString() },
