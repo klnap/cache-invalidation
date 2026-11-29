@@ -103,7 +103,7 @@ jobs:
         run: |
           install_dir="$RUNNER_TEMP/npm-provenance-check"
           mkdir -p "$install_dir"
-          npm install --prefix "$install_dir" --ignore-scripts --no-audit --no-fund "@klnap/cache-invalidation@$RELEASE_VERSION"
+          npm install --prefix "$install_dir" --ignore-scripts --no-audit --no-fund "@klnap/cache-invalidation@$RELEASE_VERSION" # zizmor: ignore[adhoc-packages] install the exact published artifact to verify its registry signatures and provenance
           npm audit signatures --prefix "$install_dir"
 
       - name: Create or verify release tag after registry and provenance checks
