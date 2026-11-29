@@ -41,7 +41,6 @@ import { http } from '@klnap/cache-invalidation/dispatchers/http'
 assert.equal(typeof core, 'object')
 assert.equal(typeof http, 'function')
 assert.equal(typeof core.resourceChangeV1DataSchema['~standard'].validate, 'function')
-assert.equal(core.resourceChangeV1DataSchemaUri, 'urn:klnap:revalidation:resource-change:v1')
 assert.equal(await import('next/cache.js').then(() => true, () => false), false)
 assert.equal(await import('payload').then(() => true, () => false), false)
 console.log('optional peer isolation OK')
@@ -209,14 +208,13 @@ import assert from 'node:assert/strict'
 import { defineCache, cacheInvalidationHandler } from '@klnap/cache-invalidation/consumers/next'
 import { http } from '@klnap/cache-invalidation/dispatchers/http'
 import { cacheInvalidation } from '@klnap/cache-invalidation/producers/payload'
-import { resourceChangeV1DataSchemaUri, resourceChangeV1DataSchema } from '@klnap/cache-invalidation'
+import { resourceChangeV1DataSchema } from '@klnap/cache-invalidation'
 import { sqliteAdapter } from '@payloadcms/db-sqlite'
 import { buildConfig, getPayload } from 'payload'
 
 assert.equal(typeof defineCache, 'function')
 assert.equal(typeof http, 'function')
 assert.equal(typeof resourceChangeV1DataSchema['~standard'].validate, 'function')
-assert.equal(resourceChangeV1DataSchemaUri, 'urn:klnap:revalidation:resource-change:v1')
 
 const secret = `whsec_${Buffer.from('smoke-secret').toString('base64')}`
 const cache = defineCache({
