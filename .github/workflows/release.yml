@@ -256,7 +256,8 @@ jobs:
           const release = releases[0];
           if (release.name !== "@klnap/cache-invalidation") throw new Error(`Unexpected package: ${release.name}.`);
           if (release.version === "0.0.0") throw new Error("Stage the 0.0.0 bootstrap manually; it must be approved before normal Changesets releases.");
-          const publishedBootstrap = JSON.parse(execFileSync("npm", ["view", "@klnap/cache-invalidation@0.0.0", "version", "--json"], { encoding: "utf8" }));
+          const publishedBootstrapResult = JSON.parse(execFileSync("npm", ["view", "@klnap/cache-invalidation@0.0.0", "version", "--json"], { encoding: "utf8" }));
+          const publishedBootstrap = Array.isArray(publishedBootstrapResult) ? publishedBootstrapResult[0] : publishedBootstrapResult;
           if (publishedBootstrap !== "0.0.0") throw new Error("Approve and publish the 0.0.0 bootstrap before staging normal releases.");
           const tarball = path.join(root, release.tarball.path);
           const pkg = JSON.parse(execFileSync("tar", ["-xOf", tarball, "package/package.json"], { encoding: "utf8" }));
