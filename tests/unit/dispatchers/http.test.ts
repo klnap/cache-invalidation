@@ -50,6 +50,40 @@ describe('http dispatcher', () => {
     })
   })
 
+  it('uses the validated target snapshot if caller configuration is later mutated', async () => {
+    const fetchMock = mock(async () => new Response(null, { status: 204 }))
+    globalThis.fetch = fetchMock as unknown as typeof fetch
+    const config = {
+      targets: {
+        website: {
+          url: 'https://original.example/revalidate',
+          secret,
+          filter: { type: ['payload.collection.pages'] },
+        },
+      },
+    }
+    const dispatcher = http(config)
+    config.targets.website.url = 'http://changed.example/revalidate'
+    config.targets.website.secret = 'not-a-webhook-secret'
+    config.targets.website.filter.type.push('payload.collection.products')
+
+    const result = await dispatcher.dispatch({
+      events: [event('one', 'update', 'payload.collection.pages')],
+    })
+    const [url, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit]
+    const headers = new Headers(init.headers)
+
+    expect(url).toBe('https://original.example/revalidate')
+    expect(() =>
+      new Webhook(secret).verify(init.body as string, {
+        'webhook-id': headers.get('webhook-id')!,
+        'webhook-timestamp': headers.get('webhook-timestamp')!,
+        'webhook-signature': headers.get('webhook-signature')!,
+      }),
+    ).not.toThrow()
+    expect(result.status).toBe('accepted')
+  })
+
   it('filters each target before ordered batch chunking', async () => {
     const sent: { url: string; contentType: string; events: CloudEvent[] }[] = []
     globalThis.fetch = mock(async (input, init) => {

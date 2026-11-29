@@ -1,13 +1,12 @@
 /**
- * Maximum number of items in one revalidation event. Consumers reject larger events with HTTP 400,
- * so the producer splits larger change sets into several events of at most this many items.
- * The consumer default uses the same value; a host that lowers its consumer limit must also lower
- * this producer limit, or chunks will be rejected.
+ * Shared default for the number of CloudEvents in one batch. The HTTP dispatcher splits larger
+ * deliveries into batches, and the consumer rejects oversized batches with HTTP 413. A host that
+ * lowers its consumer limit must also lower the dispatcher limit, or batches will be rejected.
  */
-export const DEFAULT_MAX_EVENT_ITEMS = 100
+export const DEFAULT_MAX_EVENTS = 100
 
-/** Hardest upper bound for items per event. Configuration above it is rejected at startup. */
-export const MAX_EVENT_ITEMS_CEILING = 1000
+/** Hard upper bound for events in one batch. Configuration above it is rejected at startup. */
+export const MAX_EVENTS_CEILING = 1000
 
 /** Request body size the consumer reads by default. */
 export const DEFAULT_MAX_BODY_BYTES = 256 * 1024

@@ -12,7 +12,7 @@ Treat `(source, id)` as event identity. Reject conflicting event content under o
 
 ## Handle Resource Change V1
 
-Resource Change V1 is optional. Validate its data with the exported `resourceChangeV1DataSchema` when `dataschema` matches `resourceChangeV1DataSchemaUri`. `before` and `after` are full independent snapshots, and both cannot be `null`. Expand each separately. Affected records contain `{ type, data }` and should activate declarative invalidation only.
+Resource Change V1 is optional. Validate its data with the exported `resourceChangeV1DataSchema` from a locally configured event-type schema. `before` and `after` are full independent snapshots, and both cannot be `null`. Expand each separately. Affected records contain `{ type, data }` and should activate declarative invalidation only. An optional CloudEvents `dataschema` is metadata; it does not establish trust or trigger remote retrieval.
 
 Custom event producers can use any CloudEvents `type` and data contract. Keep unknown data unknown until a local Standard Schema V1 validator has validated it.
 

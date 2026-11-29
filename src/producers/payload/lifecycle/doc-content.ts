@@ -1,12 +1,6 @@
 /** Root-only metadata — not content. */
 const TECHNICAL_KEYS = new Set(['id', 'createdAt', 'updatedAt', '_status', 'globalType'])
 
-/**
- * Nested noise that changes on republish without real edits.
- * Lexical node `id`s regenerate every publish-all locale write (esp. last locale).
- */
-const VOLATILE_NESTED_KEYS = new Set(['id'])
-
 export type DocsContentEqualOptions = {
   excludeFields?: readonly string[]
 }
@@ -61,16 +55,40 @@ const sortKeys = (value: unknown): unknown => {
   if (Array.isArray(value)) return value.map(sortKeys)
   if (value && typeof value === 'object') {
     const record = value as Record<string, unknown>
+    if (
+      record.type === 'root' &&
+      Number.isInteger(record.version) &&
+      Array.isArray(record.children)
+    ) {
+      return sortLexicalNode(record)
+    }
     return Object.keys(record)
       .sort()
       .reduce<Record<string, unknown>>((acc, key) => {
-        if (VOLATILE_NESTED_KEYS.has(key)) return acc
         acc[key] = sortKeys(record[key])
         return acc
       }, {})
   }
   return value
 }
+
+const sortLexicalNode = (node: Record<string, unknown>): unknown =>
+  Object.keys(node)
+    .filter((key) => key !== 'id')
+    .sort()
+    .reduce<Record<string, unknown>>((acc, key) => {
+      const value = node[key]
+      if (key === 'children' && Array.isArray(value)) {
+        acc[key] = value.map((child) =>
+          child && typeof child === 'object' && !Array.isArray(child)
+            ? sortLexicalNode(child as Record<string, unknown>)
+            : sortKeys(child),
+        )
+      } else {
+        acc[key] = sortKeys(value)
+      }
+      return acc
+    }, {})
 
 const stripTechnical = (doc: Record<string, unknown>): unknown => {
   const out: Record<string, unknown> = {}

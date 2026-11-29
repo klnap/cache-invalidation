@@ -35,6 +35,7 @@ import type { RevalidateArgs, RevalidationChange } from './types.js'
 
 export type RevalidationHookOptions = {
   source: string
+  dataschema?: string
   pluginExcludeFields?: readonly string[]
   pluginCollectionExcludeFields?: Readonly<Record<string, readonly string[]>>
   pluginGlobalExcludeFields?: Readonly<Record<string, readonly string[]>>
@@ -64,7 +65,7 @@ const addRepresentationFields = (
   locale: string,
 ): PublicSnapshot => {
   const output = { ...snapshot }
-  if (!('collection' in args) && output.id === undefined) output.id = resourceSlug(args)
+  if (!('collection' in args)) output.id = resourceSlug(args)
   if (args.req.payload.config.localization) output.locale = locale
   return output
 }
@@ -211,6 +212,7 @@ const run = async (
     req,
     changes,
     source: hookOptions.source,
+    ...(hookOptions.dataschema === undefined ? {} : { dataschema: hookOptions.dataschema }),
     logger,
     dispatcher,
   })

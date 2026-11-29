@@ -1,3 +1,5 @@
+import { isAbsoluteUri, isUriReference } from './uri.js'
+
 export const CLOUDEVENTS_JSON = 'application/cloudevents+json'
 export const CLOUDEVENTS_BATCH_JSON = 'application/cloudevents-batch+json'
 
@@ -14,7 +16,7 @@ type CloudEventBase = {
 }
 
 export type CloudEvent<TData = unknown> = CloudEventBase &
-  ({ data?: TData; data_base64?: never } | { data?: never; data_base64: string | null })
+  ({ data?: TData; data_base64?: never } | { data?: never; data_base64: string })
 
 const structuredCloudEvent = (event: CloudEvent): CloudEvent => {
   if (!(event.data instanceof Uint8Array)) return event
@@ -41,33 +43,6 @@ const isRecord = (value: unknown): value is Record<string, unknown> =>
 
 const isNonEmptyString = (value: unknown): value is string =>
   typeof value === 'string' && value.length > 0
-
-const isUriReference = (value: string): boolean => {
-  if (
-    !value ||
-    [...value].some((character) => {
-      const code = character.charCodeAt(0)
-      return code <= 0x20 || code === 0x7f
-    })
-  )
-    return false
-  try {
-    new URL(value, 'https://cloudevents.invalid/')
-    return true
-  } catch {
-    return false
-  }
-}
-
-const isAbsoluteUri = (value: string): boolean => {
-  if (!isUriReference(value)) return false
-  try {
-    const parsed = new URL(value)
-    return parsed.protocol.length > 1
-  } catch {
-    return false
-  }
-}
 
 const isTimestamp = (value: string): boolean => {
   const match =
@@ -141,10 +116,7 @@ const validateEvent = (value: unknown): CloudEvent => {
     throw new CloudEventParseError('CloudEvent must not contain both data and data_base64')
   }
   if (Object.hasOwn(value, 'data_base64')) {
-    if (
-      value.data_base64 !== null &&
-      (typeof value.data_base64 !== 'string' || !isBase64(value.data_base64))
-    ) {
+    if (typeof value.data_base64 !== 'string' || !isBase64(value.data_base64)) {
       throw new CloudEventParseError('CloudEvent data_base64 must be valid base64')
     }
   }

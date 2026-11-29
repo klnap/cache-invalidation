@@ -34,11 +34,7 @@ The dispatcher owns delivery. It does not interpret event data. See the [custom 
 Use Resource Change V1 only when before/after snapshots and affected resources suit the producer's domain. It is not required for custom event types.
 
 ```ts
-import {
-  resourceChangeV1DataSchemaUri,
-  type CloudEvent,
-  type ResourceChangeV1,
-} from '@klnap/cache-invalidation'
+import type { CloudEvent, ResourceChangeV1 } from '@klnap/cache-invalidation'
 
 const data: ResourceChangeV1 = {
   operation: 'update',
@@ -51,12 +47,12 @@ const event: CloudEvent<ResourceChangeV1> = {
   id: `rev_${crypto.randomUUID()}`,
   source: 'https://catalog.example.com',
   type: 'com.example.product.changed',
-  dataschema: resourceChangeV1DataSchemaUri,
+  dataschema: 'https://catalog.example.com/schemas/resource-change/v1',
   data,
 }
 ```
 
-The event type remains producer-defined. `dataschema` identifies the optional shared data contract. The consumer validates it through its local trusted schema and never retrieves a remote schema.
+The event type remains producer-defined. The absolute `dataschema` is optional metadata; the consumer validates by exact event type using its locally configured Standard Schema V1 validator. The identifier does not establish trust and never causes remote schema retrieval.
 
 For composable commerce, notify the frontend after the public projection it consumes is ready. If an application updates a search index first, its indexing layer owns that update and emits the completion event. This package does not provide an index adapter or workflow engine.
 

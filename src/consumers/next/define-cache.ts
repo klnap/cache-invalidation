@@ -92,6 +92,19 @@ const collectReferences = (
 const isProfileGroup = (value: unknown): value is readonly [unknown, readonly unknown[]] =>
   Array.isArray(value) && value.length === 2 && Array.isArray(value[1])
 
+const snapshotProfile = (profile: CacheProfile): CacheProfile =>
+  typeof profile === 'string' ? profile : Object.freeze({ expire: profile.expire })
+
+const snapshotProfileGroup = (
+  value: readonly [CacheProfile, readonly unknown[]],
+): readonly [CacheProfile, readonly unknown[]] => {
+  const group: [CacheProfile, readonly unknown[]] = [
+    snapshotProfile(value[0]),
+    Object.freeze([...value[1]]),
+  ]
+  return Object.freeze(group)
+}
+
 const validateReference = (
   value: unknown,
   expected: 'tag' | 'path',
@@ -123,12 +136,12 @@ const validateReference = (
   }
 }
 
-const validateProfileGroup = (
+function validateProfileGroup(
   value: unknown,
   tags: Record<string, (...args: never[]) => string>,
   paths: Record<string, (...args: never[]) => string>,
   eventType: string,
-): void => {
+): asserts value is readonly [CacheProfile, readonly unknown[]] {
   if (!isProfileGroup(value) || !isCacheProfile(value[0]) || value[1].length === 0) {
     throw new CacheConfigurationError(`Invalid tag profile group in rule for "${eventType}"`)
   }
@@ -157,8 +170,6 @@ const validateAction = (
     isPlainRecord(action) &&
     Object.hasOwn(action, RULE_DESCRIPTOR) &&
     (action as unknown as Record<PropertyKey, unknown>)[RULE_DESCRIPTOR] === true
-  let tagEntries: readonly unknown[]
-  let pathEntries: readonly unknown[]
   if (Array.isArray(action)) {
     if (action.length === 0) throw new CacheConfigurationError(`Rule for "${eventType}" is empty`)
     const tagsOut: unknown[] = []
@@ -166,7 +177,7 @@ const validateAction = (
     for (const entry of action) {
       if (isProfileGroup(entry)) {
         validateProfileGroup(entry, tags, paths, eventType)
-        tagsOut.push(entry)
+        tagsOut.push(snapshotProfileGroup(entry))
       } else if (typeof entry === 'function' && PATH_SYMBOL in entry) {
         validateReference(entry, 'path', tags, paths, eventType)
         pathsOut.push(entry)
@@ -175,7 +186,7 @@ const validateAction = (
         tagsOut.push(entry)
       }
     }
-    return { tags: tagsOut, paths: pathsOut }
+    return Object.freeze({ tags: Object.freeze(tagsOut), paths: Object.freeze(pathsOut) })
   }
   if (!descriptor) {
     throw new CacheConfigurationError(
@@ -201,17 +212,26 @@ const validateAction = (
   ) {
     throw new CacheConfigurationError(`Rule descriptor for "${eventType}" must contain operations`)
   }
-  tagEntries = (data.tags ?? []) as readonly unknown[]
-  pathEntries = (data.paths ?? []) as readonly unknown[]
-  for (const entry of tagEntries) {
-    if (isProfileGroup(entry)) validateProfileGroup(entry, tags, paths, eventType)
-    else validateReference(entry, 'tag', tags, paths, eventType)
-  }
-  for (const entry of pathEntries) validateReference(entry, 'path', tags, paths, eventType)
-  return {
+  const rawTagEntries = (data.tags ?? []) as readonly unknown[]
+  const rawPathEntries = (data.paths ?? []) as readonly unknown[]
+  const normalizedTags = rawTagEntries.map((entry) => {
+    if (isProfileGroup(entry)) {
+      validateProfileGroup(entry, tags, paths, eventType)
+      return snapshotProfileGroup(entry)
+    }
+    validateReference(entry, 'tag', tags, paths, eventType)
+    return entry
+  })
+  const normalizedPaths = rawPathEntries.map((entry) => {
+    validateReference(entry, 'path', tags, paths, eventType)
+    return entry
+  })
+  const tagEntries = Object.freeze(normalizedTags)
+  const pathEntries = Object.freeze(normalizedPaths)
+  return Object.freeze({
     ...(data.tags === undefined ? {} : { tags: tagEntries }),
     ...(data.paths === undefined ? {} : { paths: pathEntries }),
-  }
+  })
 }
 
 const normalizeRuleTree = (
@@ -279,6 +299,10 @@ export const defineCache = <
       throw new CacheConfigurationError(`Unsupported defineCache() property "${key}"`)
     }
   }
+  if (typeof input.rules !== 'function') {
+    throw new CacheConfigurationError('defineCache() requires a rules function')
+  }
+
   const tags = buildTagDefs<TTags>(input.tags ?? ({} as TTags))
   const paths = buildPathDefs<TPaths>(input.paths ?? ({} as TPaths))
   const tagReferences = collectReferences(tags, TAG_SYMBOL, 'tag')
@@ -304,21 +328,16 @@ export const defineCache = <
       if (key !== 'profile')
         throw new CacheConfigurationError(`Unsupported config.tags property "${key}"`)
     }
-    profile = (configValues.tags as { profile?: CacheProfile }).profile
-    if (profile !== undefined && !isCacheProfile(profile)) {
+    const configuredProfile = (configValues.tags as { profile?: CacheProfile }).profile
+    if (configuredProfile !== undefined && !isCacheProfile(configuredProfile)) {
       throw new CacheConfigurationError('Invalid Next.js tag profile')
     }
+    profile = configuredProfile === undefined ? undefined : snapshotProfile(configuredProfile)
   }
-  const schemas = copyToSafeRecord(
-    input.schemas === undefined
-      ? undefined
-      : isPlainRecord(input.schemas)
-        ? input.schemas
-        : (() => {
-            throw new CacheConfigurationError('config.schemas must be a plain object')
-          })(),
-    'Event schemas',
-  )
+  if (input.schemas !== undefined && !isPlainRecord(input.schemas)) {
+    throw new CacheConfigurationError('schemas must be a plain object')
+  }
+  const schemas = copyToSafeRecord(input.schemas, 'Event schemas')
   for (const [type, schema] of Object.entries(schemas)) {
     if (!type || !isPlainRecord(schema) || typeof schema['~standard'] !== 'object') {
       throw new CacheConfigurationError(`Invalid event schema for "${type}"`)
@@ -330,6 +349,18 @@ export const defineCache = <
     }
   }
 
+  let execute: UnknownRecord | undefined
+  if (input.execute !== undefined) {
+    if (!isPlainRecord(input.execute)) {
+      throw new CacheConfigurationError('execute must be a plain object of functions')
+    }
+    execute = copyToSafeRecord(input.execute, 'Execution layers')
+    for (const [name, executor] of Object.entries(execute)) {
+      if (!name || typeof executor !== 'function') {
+        throw new CacheConfigurationError('execute must be a plain object of functions')
+      }
+    }
+  }
   const rawRules = input.rules({
     tags,
     paths,
@@ -359,7 +390,7 @@ export const defineCache = <
       schemas: Object.freeze(schemas),
       rules,
       ...(profile === undefined ? {} : { profile }),
-      ...(input.execute === undefined ? {} : { execute: input.execute }),
+      ...(execute === undefined ? {} : { execute }),
       tagReferences: Object.freeze(tagReferences),
       pathReferences: Object.freeze(pathReferences),
     }),

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'bun:test'
 
-import { assertLimit, MAX_EVENT_ITEMS_CEILING } from '../../../src/core/event-limits'
+import { assertLimit, MAX_EVENTS_CEILING } from '../../../src/core/event-limits'
 
 describe('assertLimit', () => {
   it('accepts integers from 1 up to the ceiling', () => {
@@ -10,7 +10,7 @@ describe('assertLimit', () => {
 
   it('rejects zero, negatives, fractions, and values above the ceiling', () => {
     for (const value of [0, -1, 1.5, Number.NaN, 1001]) {
-      expect(() => assertLimit('maxEvents', value, MAX_EVENT_ITEMS_CEILING)).toThrow(RangeError)
+      expect(() => assertLimit('maxEvents', value, MAX_EVENTS_CEILING)).toThrow(RangeError)
     }
   })
 

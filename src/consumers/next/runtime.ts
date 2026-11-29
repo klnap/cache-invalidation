@@ -3,9 +3,9 @@ import { Webhook } from 'standardwebhooks'
 import {
   assertLimit,
   DEFAULT_MAX_BODY_BYTES,
-  DEFAULT_MAX_EVENT_ITEMS,
+  DEFAULT_MAX_EVENTS,
   MAX_BODY_BYTES_CEILING,
-  MAX_EVENT_ITEMS_CEILING,
+  MAX_EVENTS_CEILING,
 } from '../../core/event-limits.js'
 import {
   CacheConfigurationError,
@@ -19,10 +19,11 @@ import {
   parseCloudEvents,
   validateStandardSchema,
 } from '../../core/index.js'
+import type { Logger } from '../../core/types.js'
+import { isAbsoluteUri } from '../../core/uri.js'
 import {
   type ResourceChangeV1,
   resourceChangeV1DataSchema,
-  resourceChangeV1DataSchemaUri,
 } from '../../core/resource-changed-schema.js'
 import { getTagTemplateMeta, type TemplateMetaCarrier } from './compile-tag-template.js'
 import {
@@ -59,6 +60,7 @@ type Result = {
   error?: { code: string; message: string }
 }
 type Plan = { event: CloudEvent; data: unknown; custom: CustomOp[]; cache: CacheOp[] }
+type OperationBudget = { limit: number; used: number }
 class SourceAuthorizationError extends Error {}
 type RuleValue =
   | readonly unknown[]
@@ -82,6 +84,18 @@ type RuntimeConfig = {
   rules: Readonly<Record<string, RuleValue>>
   profile?: CacheProfile
   execute?: ExecutorMap
+}
+
+const logErrorSafely = (
+  logger: Logger | undefined,
+  context: Record<string, unknown>,
+  message: string,
+): void => {
+  try {
+    logger?.error?.(context, message)
+  } catch {
+    // Observability callbacks must not interrupt invalidation or failure reporting.
+  }
 }
 
 const withEventData = (event: CloudEvent, data: unknown): CloudEvent => {
@@ -239,11 +253,17 @@ const normalizeRule = (action: unknown): NormalizedRule => {
   }
 }
 
+const consumeOperation = (budget: OperationBudget): void => {
+  if (budget.used >= budget.limit)
+    throw new CacheSourceError(`Too many operations (max ${budget.limit})`)
+  budget.used += 1
+}
+
 const renderOperations = (
   result: unknown,
   contextData: unknown,
   config: RuntimeConfig,
-  max: number,
+  budget: OperationBudget,
   allowTemplateParameters = true,
 ): { cache: CacheOp[]; custom: CustomOp[] } => {
   const data = isRecord(contextData) ? contextData : (Object.create(null) as Data)
@@ -260,6 +280,7 @@ const renderOperations = (
       !Object.hasOwn(config.execute ?? {}, operation.layer)
     )
       throw new CacheConfigurationError('Rule references an unconfigured execution layer')
+    consumeOperation(budget)
     custom.push({ layer: operation.layer, value: operation.value })
   }
   for (const item of normalized.tags) {
@@ -277,6 +298,7 @@ const renderOperations = (
     } else if (typeof raw === 'string') value = raw
     else throw new CacheSchemaError('Invalid Next.js cache tag')
     if (!value || value.length > 256) throw new CacheSchemaError('Invalid Next.js cache tag')
+    consumeOperation(budget)
     ops.push({ kind: 'tag', value, profile: chosen })
   }
   for (const item of normalized.paths) {
@@ -316,20 +338,20 @@ const renderOperations = (
       if (!segment.includes('[') && pathValueProblem(segment))
         throw new CacheSchemaError('Invalid Next.js cache path')
     }
+    consumeOperation(budget)
     ops.push({ kind: 'path', value, ...(scope ? { type: scope } : {}) })
   }
-  if (ops.length + custom.length > max)
-    throw new CacheSourceError(`Too many operations (max ${max})`)
   return { cache: ops, custom }
 }
 
-const validateChange = async (event: CloudEvent): Promise<ResourceChangeV1 | undefined> => {
-  if (event.dataschema !== resourceChangeV1DataSchemaUri) return undefined
+const isPayloadResourceChangeType = (type: string): boolean =>
+  ['payload.collection.', 'payload.global.'].some(
+    (prefix) => type.startsWith(prefix) && type.length > prefix.length,
+  )
+
+const validateChange = async (data: unknown): Promise<ResourceChangeV1> => {
   try {
-    return (await validateStandardSchema(
-      resourceChangeV1DataSchema,
-      event.data,
-    )) as ResourceChangeV1
+    return (await validateStandardSchema(resourceChangeV1DataSchema, data)) as ResourceChangeV1
   } catch {
     throw new CacheSchemaError('Invalid Resource Change V1 data')
   }
@@ -338,11 +360,11 @@ const validateChange = async (event: CloudEvent): Promise<ResourceChangeV1 | und
 const snapshots = (change: ResourceChangeV1): readonly Data[] =>
   [change.before, change.after].filter((value): value is Data => value !== null)
 
-const planEvent = async (
+export const planEvent = async (
   event: CloudEvent,
   change: ResourceChangeV1 | undefined,
   config: RuntimeConfig,
-  max: number,
+  budget: OperationBudget,
 ): Promise<Plan[]> => {
   const action = Object.hasOwn(config.rules, event.type)
     ? (config.rules[event.type] as RuleValue | undefined)
@@ -366,6 +388,14 @@ const planEvent = async (
     if (typeof action === 'function') {
       const data = event.data ?? change
       const result = action(makeContext(data) as never)
+      if (
+        result !== null &&
+        (typeof result === 'object' || typeof result === 'function') &&
+        typeof Reflect.get(result, 'then') === 'function'
+      ) {
+        void Promise.resolve(result).catch(() => {})
+        throw new CacheSchemaError('Cache rule resolvers must return synchronously')
+      }
       if (result) {
         const rendered = renderOperations(
           result as CacheInvalidationRuleResult<
@@ -374,12 +404,12 @@ const planEvent = async (
           >,
           data,
           config,
-          max,
+          budget,
         )
         plans.push({ event, data, ...rendered })
       }
     } else if (!change) {
-      const rendered = renderOperations(action, event.data, config, max, false)
+      const rendered = renderOperations(action, event.data, config, budget, false)
       plans.push({ event, data: event.data, ...rendered })
     } else {
       const direct = normalizeRule(action)
@@ -400,11 +430,11 @@ const planEvent = async (
           plans.push({
             event,
             data: change,
-            ...renderOperations(onlyStatic as never, {}, config, max),
+            ...renderOperations(onlyStatic as never, {}, config, budget),
           })
       }
       for (const data of primaryData)
-        plans.push({ event, data, ...renderOperations(action, data, config, max) })
+        plans.push({ event, data, ...renderOperations(action, data, config, budget) })
     }
   }
   if (change) {
@@ -414,7 +444,7 @@ const planEvent = async (
         : undefined
       if (!dependentAction || typeof dependentAction === 'function') continue
       const data = dependent.data
-      const ops = renderOperations(dependentAction, data, config, max)
+      const ops = renderOperations(dependentAction, data, config, budget)
       plans.push({ event, data, custom: [], cache: ops.cache })
     }
   }
@@ -471,16 +501,9 @@ export const createCacheInvalidationPostHandler = <
     profile: state.profile,
     execute: state.execute,
   }
-  const allowedSources = input.allowedSources
-  if (
-    allowedSources?.some((source) => {
-      try {
-        return new URL(source).protocol.length === 0
-      } catch {
-        return true
-      }
-    })
-  )
+  const allowedSources =
+    input.allowedSources === undefined ? undefined : Object.freeze([...input.allowedSources])
+  if (allowedSources?.some((source) => !isAbsoluteUri(source)))
     throw new CacheConfigurationError('allowedSources must contain absolute URIs')
   const maxBodyBytes = assertLimit(
     'maxBodyBytes',
@@ -490,8 +513,8 @@ export const createCacheInvalidationPostHandler = <
   const bodyTimeoutMs = assertLimit('bodyTimeoutMs', input.bodyTimeoutMs ?? 15_000, 60_000)
   const maxEvents = assertLimit(
     'maxEvents',
-    input.maxEvents ?? DEFAULT_MAX_EVENT_ITEMS,
-    MAX_EVENT_ITEMS_CEILING,
+    input.maxEvents ?? DEFAULT_MAX_EVENTS,
+    MAX_EVENTS_CEILING,
   )
   const maxOperations = assertLimit('maxOperations', input.maxOperations ?? 1000, 10_000)
   const executionTimeoutMs = assertLimit(
@@ -527,13 +550,17 @@ export const createCacheInvalidationPostHandler = <
       webhookId = id
       let parsed: unknown
       try {
-        parsed = JSON.parse(new TextDecoder().decode(body))
+        parsed = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(body))
       } catch {
         throw new CacheSchemaError('Invalid JSON')
       }
-      const events = parseCloudEvents(parsed, contentType)
-      if (events.length > maxEvents)
+      if (
+        mediaType === CLOUDEVENTS_BATCH_JSON &&
+        Array.isArray(parsed) &&
+        parsed.length > maxEvents
+      )
         throw new CacheSourceError(`Too many events (max ${maxEvents})`)
+      const events = parseCloudEvents(parsed, contentType)
       const unique = new Map<string, CloudEvent>()
       for (const event of events) {
         if (allowedSources && !allowedSources.includes(event.source))
@@ -546,28 +573,26 @@ export const createCacheInvalidationPostHandler = <
       }
       const plans: Plan[] = []
       const ignored: string[] = []
-      let operationCount = 0
+      const operationBudget: OperationBudget = { limit: maxOperations, used: 0 }
       for (let event of unique.values()) {
         const hasRule = Object.hasOwn(config.rules, event.type)
         const knownSchema = Object.hasOwn(config.schemas, event.type)
           ? config.schemas[event.type]
           : undefined
-        let change = await validateChange(event)
+        if (knownSchema && knownSchema !== resourceChangeV1DataSchema)
+          event = withEventData(event, await validateStandardSchema(knownSchema, event.data))
+        const isResourceChange =
+          isPayloadResourceChangeType(event.type) || knownSchema === resourceChangeV1DataSchema
+        const change = isResourceChange ? await validateChange(event.data) : undefined
         if (!hasRule && !change) {
           ignored.push(event.id)
           continue
         }
-        if (knownSchema)
-          event = withEventData(event, await validateStandardSchema(knownSchema, event.data))
         if (change) {
-          change = await validateChange(withEventData(event, event.data))
           event = withEventData(event, change)
         }
-        const eventPlans = await planEvent(event, change, config, maxOperations - operationCount)
+        const eventPlans = await planEvent(event, change, config, operationBudget)
         if (!eventPlans.length) ignored.push(event.id)
-        for (const plan of eventPlans) operationCount += plan.cache.length + plan.custom.length
-        if (operationCount > maxOperations)
-          throw new CacheSourceError(`Too many operations (max ${maxOperations})`)
         plans.push(...eventPlans)
       }
       const profiles = new Map<string, string>()
@@ -634,7 +659,8 @@ export const createCacheInvalidationPostHandler = <
                   message: 'A preceding custom operation failed',
                 },
               })
-            input.logger?.error?.(
+            logErrorSafely(
+              input.logger,
               {
                 requestId,
                 webhookId,
@@ -677,7 +703,8 @@ export const createCacheInvalidationPostHandler = <
             status: 'failed',
             error: { code: 'CACHE_OPERATION_FAILED', message: 'Next.js cache operation failed' },
           })
-          input.logger?.error?.(
+          logErrorSafely(
+            input.logger,
             { requestId, webhookId, error: error instanceof Error ? error.name : 'UnknownError' },
             'cache.operation.failed',
           )
@@ -686,7 +713,8 @@ export const createCacheInvalidationPostHandler = <
       return response(failed ? 500 : 200, { requestId, results }, requestId)
     } catch (error) {
       const status = errorStatus(error)
-      input.logger?.error?.(
+      logErrorSafely(
+        input.logger,
         {
           requestId,
           status,

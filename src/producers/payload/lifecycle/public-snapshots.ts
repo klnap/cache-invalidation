@@ -43,7 +43,8 @@ export const projectPayloadSnapshot = (
   return result
 }
 
-const SNAPSHOT_KEY = '__klnapRevalidationPublicSnapshots'
+// Payload copies request context through enumerable string keys in nested Local API calls.
+const SNAPSHOT_KEY = '__cacheInvalidationPublicSnapshots'
 type SnapshotStore = Record<string, PublicSnapshot | null>
 
 const storeFor = (req: PayloadRequest): SnapshotStore => {
@@ -59,8 +60,25 @@ const storeFor = (req: PayloadRequest): SnapshotStore => {
 export const snapshotKey = (type: 'collection' | 'global', slug: string, id: unknown): string =>
   `${type}\u0000${slug}\u0000${String(id ?? '')}`
 
-const anonymousRequest = (req: PayloadRequest): Partial<PayloadRequest> => {
-  const anonymous = Object.create(req) as Partial<PayloadRequest>
+/** Creates a nested Local API request that cannot claim ownership of the host transaction. */
+export const nestedReadRequest = (req: PayloadRequest): PayloadRequest => {
+  const nested = Object.create(req) as PayloadRequest
+  const transactionID = req.transactionID
+  if (transactionID !== undefined) {
+    // Payload's Local API rolls back a string-valued transaction ID when a nested read fails.
+    // Keep the outer operation's transaction while making this read's ID pending to Payload's
+    // cleanup guard; transaction adapters await Promise-valued IDs before resolving the session.
+    Object.defineProperty(nested, 'transactionID', {
+      value: transactionID instanceof Promise ? transactionID : Promise.resolve(transactionID),
+      writable: true,
+      configurable: true,
+    })
+  }
+  return nested
+}
+
+const anonymousRequest = (req: PayloadRequest): PayloadRequest => {
+  const anonymous = nestedReadRequest(req)
   Object.defineProperty(anonymous, 'user', { value: undefined, writable: true, configurable: true })
   return anonymous
 }

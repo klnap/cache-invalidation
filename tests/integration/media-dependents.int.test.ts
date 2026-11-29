@@ -21,6 +21,13 @@ const dispatcher = {
 }
 let handle!: TestPayloadHandle
 let mediaUploadDir = ''
+let failDependencyCollectionRead = false
+let failDependencyGlobalRead = false
+const nestedReadObservations: Array<{
+  kind: string
+  transactionId: string
+  sessionActive: boolean
+}> = []
 
 const dependentSlugs = (from: number) =>
   dispatches
@@ -63,6 +70,27 @@ describe('media-dependent cacheInvalidation (SQLite integration)', () => {
           slug: 'posts',
           custom: { cacheInvalidation: true },
           access: { read: () => true },
+          hooks: {
+            beforeRead: [
+              async ({ req, overrideAccess }) => {
+                if (!failDependencyCollectionRead || overrideAccess !== true) return
+                const transactionId =
+                  req.transactionID instanceof Promise ? await req.transactionID : req.transactionID
+                nestedReadObservations.push({
+                  kind: 'collection',
+                  transactionId: String(transactionId),
+                  sessionActive: Boolean(
+                    transactionId !== undefined &&
+                      (req.payload.db as unknown as { sessions: Record<string, unknown> }).sessions[
+                        String(transactionId)
+                      ],
+                  ),
+                })
+                failDependencyCollectionRead = false
+                throw new Error('intentional media dependent collection read failure')
+              },
+            ],
+          },
           fields: [
             { name: 'slug', type: 'text', required: true },
             { name: 'hero', type: 'upload', relationTo: 'media' },
@@ -70,6 +98,38 @@ describe('media-dependent cacheInvalidation (SQLite integration)', () => {
         },
       ],
       [cacheInvalidation({ source: 'https://cms.example/revalidation', dispatcher })],
+      {
+        transactionOptions: {},
+        globals: [
+          {
+            slug: 'site',
+            custom: { cacheInvalidation: true },
+            hooks: {
+              beforeRead: [
+                async ({ req, overrideAccess }) => {
+                  if (!failDependencyGlobalRead || overrideAccess !== true) return
+                  const transactionId =
+                    req.transactionID instanceof Promise
+                      ? await req.transactionID
+                      : req.transactionID
+                  nestedReadObservations.push({
+                    kind: 'global',
+                    transactionId: String(transactionId),
+                    sessionActive: Boolean(
+                      transactionId !== undefined &&
+                        (req.payload.db as unknown as { sessions: Record<string, unknown> })
+                          .sessions[String(transactionId)],
+                    ),
+                  })
+                  failDependencyGlobalRead = false
+                  throw new Error('intentional media dependent global read failure')
+                },
+              ],
+            },
+            fields: [{ name: 'featured', type: 'upload', relationTo: 'media' }],
+          },
+        ],
+      },
     )
   })
 
@@ -98,6 +158,142 @@ describe('media-dependent cacheInvalidation (SQLite integration)', () => {
     await payload.update({ collection: 'media', id: media.id, data: { alt: 'two' } })
     await waitFor(from, 'with-hero')
     expect(dependentSlugs(from)).not.toContain('no-hero')
+  })
+
+  it('preserves the host transaction when media dependency collection or Global reads fail', async () => {
+    const { payload } = handle
+    const media = await payload.create({
+      collection: 'media',
+      data: { alt: 'before failure' },
+      file: {
+        data: Buffer.from('transactional media'),
+        mimetype: 'text/plain',
+        name: 'transactional.txt',
+        size: 19,
+      },
+    })
+    await payload.create({
+      collection: 'posts',
+      data: { slug: 'transaction-dependent', hero: media.id },
+    })
+    await payload.updateGlobal({ slug: 'site', data: { featured: media.id } })
+
+    failDependencyCollectionRead = true
+    await payload.update({
+      collection: 'media',
+      id: media.id,
+      data: { alt: 'after collection failure' },
+    })
+    expect(await payload.findByID({ collection: 'media', id: media.id })).toMatchObject({
+      alt: 'after collection failure',
+    })
+
+    failDependencyGlobalRead = true
+    await payload.update({
+      collection: 'media',
+      id: media.id,
+      data: { alt: 'after global failure' },
+    })
+    expect(await payload.findByID({ collection: 'media', id: media.id })).toMatchObject({
+      alt: 'after global failure',
+    })
+    expect(nestedReadObservations.slice(-2)).toEqual([
+      expect.objectContaining({ kind: 'collection', sessionActive: true }),
+      expect.objectContaining({ kind: 'global', sessionActive: true }),
+    ])
+  })
+
+  it('does not let a failed nested media dependency read roll back the host transaction', async () => {
+    const uploadDir = mkdtempSync(join(tmpdir(), 'cacheInvalidation-media-transaction-'))
+    let failDependencyRead = false
+    let dependencyReadUsedHostTransaction = false
+    let deleteHookRetainedHostTransaction = false
+    const transactionHandle = await createTestPayload(
+      [
+        {
+          slug: 'media',
+          upload: { staticDir: uploadDir },
+          access: { read: () => true },
+          hooks: {
+            afterDelete: [
+              async ({ req }) => {
+                const transactionID = req.transactionID
+                const id = transactionID instanceof Promise ? await transactionID : transactionID
+                deleteHookRetainedHostTransaction =
+                  typeof id === 'string' &&
+                  Boolean(
+                    (req.payload.db as unknown as { sessions: Record<string, unknown> }).sessions[
+                      id
+                    ],
+                  )
+              },
+            ],
+          },
+          fields: [{ name: 'alt', type: 'text' }],
+        },
+        {
+          slug: 'transaction-posts',
+          custom: { cacheInvalidation: true },
+          access: { read: () => true },
+          hooks: {
+            beforeRead: [
+              async ({ req }) => {
+                if (!failDependencyRead) return
+                failDependencyRead = false
+                const transactionID = req.transactionID
+                const id = transactionID instanceof Promise ? await transactionID : transactionID
+                dependencyReadUsedHostTransaction =
+                  typeof id === 'string' &&
+                  Boolean(
+                    (req.payload.db as unknown as { sessions: Record<string, unknown> }).sessions[
+                      id
+                    ],
+                  )
+                throw new Error('intentional media dependency read failure')
+              },
+            ],
+          },
+          fields: [
+            { name: 'slug', type: 'text', required: true },
+            { name: 'hero', type: 'upload', relationTo: 'media' },
+          ],
+        },
+      ],
+      [cacheInvalidation({ source: 'https://cms.example/revalidation', dispatcher })],
+      { transactionOptions: {} },
+    )
+
+    try {
+      const media = await transactionHandle.payload.create({
+        collection: 'media',
+        data: { alt: 'before' },
+        file: {
+          data: Buffer.from('transaction'),
+          mimetype: 'text/plain',
+          name: 'transaction.txt',
+          size: 11,
+        },
+      })
+      await transactionHandle.payload.create({
+        collection: 'transaction-posts',
+        data: { slug: 'transaction-dependent', hero: media.id },
+      })
+
+      failDependencyRead = true
+      await transactionHandle.payload.delete({
+        collection: 'media',
+        id: media.id,
+      })
+
+      expect(dependencyReadUsedHostTransaction).toBe(true)
+      expect(deleteHookRetainedHostTransaction).toBe(true)
+      await expect(
+        transactionHandle.payload.findByID({ collection: 'media', id: media.id }),
+      ).rejects.toMatchObject({ status: 404 })
+    } finally {
+      await transactionHandle.destroy()
+      rmSync(uploadDir, { recursive: true, force: true })
+    }
   })
 
   it('resolves all media dependents across the real Payload pagination boundary', async () => {

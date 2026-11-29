@@ -1,8 +1,6 @@
 import type { StandardSchemaV1 } from '@standard-schema/spec'
 import * as v from 'valibot'
 
-export const resourceChangeV1DataSchemaUri = 'urn:klnap:revalidation:resource-change:v1' as const
-
 export type ResourceChangeV1<T = Record<string, unknown>> = {
   operation: string
   before: T | null

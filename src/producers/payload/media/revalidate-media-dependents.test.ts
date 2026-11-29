@@ -276,7 +276,7 @@ const testConfig = {
 
 describe('resolveMediaDependentChanges', () => {
   it('threads the hook request through collection and global reads', async () => {
-    const req = { context: { transaction: 'current' } }
+    const req = { context: { transaction: 'current' }, transactionID: 'transaction-1' }
     const find = mock((_args: { req?: unknown }) =>
       Promise.resolve({ docs: [], hasNextPage: false }),
     )
@@ -290,8 +290,19 @@ describe('resolveMediaDependentChanges', () => {
       payload: { find, findGlobal, config: testConfig } as never,
     })
 
-    expect(find.mock.calls[0]?.[0].req).toBe(req)
-    expect(findGlobal.mock.calls[0]?.[0].req).toBe(req)
+    const collectionReq = find.mock.calls[0]?.[0].req as typeof req
+    const globalReq = findGlobal.mock.calls[0]?.[0].req as typeof req
+    expect(collectionReq).not.toBe(req)
+    expect(globalReq).not.toBe(req)
+    expect(Object.getPrototypeOf(collectionReq)).toBe(req)
+    expect(Object.getPrototypeOf(globalReq)).toBe(req)
+    expect(collectionReq.context).toBe(req.context)
+    expect(globalReq.context).toBe(req.context)
+    expect(collectionReq.transactionID).toBeInstanceOf(Promise)
+    expect(globalReq.transactionID).toBeInstanceOf(Promise)
+    await expect(collectionReq.transactionID).resolves.toBe('transaction-1')
+    await expect(globalReq.transactionID).resolves.toBe('transaction-1')
+    expect(req.transactionID).toBe('transaction-1')
   })
 
   it('builds parent changes for matching collections and globals', async () => {
@@ -494,8 +505,8 @@ describe('media dependency resolution failures', () => {
       locale: 'en',
       query: {},
       context: {
-        __revalidationDeferred: deferred,
-        __klnapRevalidationPublicSnapshots: Object.assign(Object.create(null), {
+        __cacheInvalidationDeferred: deferred,
+        __cacheInvalidationPublicSnapshots: Object.assign(Object.create(null), {
           [`${snapshotKey('collection', 'media', 5)}\u0000en`]: {
             id: 5,
             url: '/media.jpg',

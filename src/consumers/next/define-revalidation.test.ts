@@ -3,16 +3,15 @@ import { Webhook } from 'standardwebhooks'
 import * as v from 'valibot'
 import type { StandardSchemaV1 } from '@standard-schema/spec'
 import type { CacheInvalidationExecutor, CacheProfile, DefineCacheInput } from './consumer-types.js'
+import { CACHE_DEFINITION } from './consumer-types.js'
 import type { PathDeclarations, TagDeclarations } from './host-types.js'
-import {
-  resourceChangeV1DataSchema,
-  resourceChangeV1DataSchemaUri,
-} from '../../core/resource-changed-schema.js'
+import { resourceChangeV1DataSchema } from '../../core/resource-changed-schema.js'
 
 const revalidateTag = mock((_tag: string, _profile: unknown) => {})
 const revalidatePath = mock((_path: string, _type?: string) => {})
 mock.module('next/cache.js', () => ({ revalidateTag, revalidatePath }))
 const { cacheInvalidationHandler, defineCache } = await import('./index.js')
+const { planEvent } = await import('./runtime.js')
 
 const secret = `whsec_${Buffer.from('consumer-test-secret').toString('base64')}`
 const source = 'https://cms.example/revalidation'
@@ -30,6 +29,21 @@ const signedRequest = (body: unknown, contentType = 'application/cloudevents+jso
       'webhook-signature': new Webhook(secret).sign(id, timestamp, raw),
     },
     body: raw,
+  })
+}
+
+const signedRequestBytes = (body: Uint8Array, contentType = 'application/cloudevents+json') => {
+  const id = 'wh_delivery_binary'
+  const timestamp = new Date()
+  return new Request('http://localhost/api/revalidate', {
+    method: 'POST',
+    headers: {
+      'Content-Type': contentType,
+      'webhook-id': id,
+      'webhook-timestamp': String(Math.floor(timestamp.getTime() / 1000)),
+      'webhook-signature': new Webhook(secret).sign(id, timestamp, body),
+    },
+    body: new Blob([Uint8Array.from(body).buffer]),
   })
 }
 
@@ -84,7 +98,6 @@ const event = (input: unknown, eventSource = source) => {
     source: eventSource,
     type,
     datacontenttype: 'application/json',
-    dataschema: resourceChangeV1DataSchemaUri,
     data: {
       operation: raw.operation,
       before: previous ? snapshotData(previous.resource) : null,
@@ -241,6 +254,71 @@ it('resolves a nested parameterized tag from a validated custom event schema', a
 })
 
 describe('defineCache', () => {
+  it('snapshots declarative rule entries and tag profiles at definition time', async () => {
+    const globalProfile = { expire: 90 }
+    const groupProfile = { expire: 30 }
+    let mutateDescriptorEntries = () => {}
+    let mutateGroupedTargets = () => {}
+    const config = defineCache({
+      config: { tags: { profile: globalProfile } },
+      tags: {
+        article: 'article:[id]',
+        category: 'category:[id]',
+        page: 'page:[id]',
+      },
+      rules: ({ tags, rule }) => {
+        const pageRule = rule({ tags: [tags.article] })
+        const articleRule = rule({ tags: [[groupProfile, [tags.page]]] })
+        mutateDescriptorEntries = () => {
+          if (pageRule.tags)
+            Object.defineProperty(pageRule.tags, '1', { value: 'unvalidated-descriptor-tag' })
+        }
+        mutateGroupedTargets = () => {
+          const group = articleRule.tags?.[0]
+          if (Array.isArray(group)) {
+            Object.defineProperty(group[1], '1', { value: 'unvalidated-group-tag' })
+          }
+        }
+        return {
+          'payload.collection.pages': pageRule,
+          'payload.collection.articles': articleRule,
+          'payload.collection.categories': [tags.category],
+        }
+      },
+    })
+    mutateDescriptorEntries()
+    mutateGroupedTargets()
+    groupProfile.expire = 0
+    globalProfile.expire = 0
+
+    const POST = cacheInvalidationHandler({ config, secret })
+    const send = async (type: string, id: string) =>
+      POST(
+        signedRequest({
+          specversion: '1.0',
+          id,
+          source,
+          type,
+          datacontenttype: 'application/json',
+          data: { operation: 'update', before: null, after: { id: '42' } },
+        }),
+      )
+
+    const descriptorResponse = await send('payload.collection.pages', 'rev_mutable_descriptor')
+    expect(descriptorResponse.status).toBe(200)
+    expect(revalidateTag.mock.calls).toEqual([['article:42', { expire: 90 }]])
+
+    revalidateTag.mockClear()
+    const groupedResponse = await send('payload.collection.articles', 'rev_mutable_group')
+    expect(groupedResponse.status).toBe(200)
+    expect(revalidateTag.mock.calls).toEqual([['page:42', { expire: 30 }]])
+
+    revalidateTag.mockClear()
+    const globalResponse = await send('payload.collection.categories', 'rev_mutable_profile')
+    expect(globalResponse.status).toBe(200)
+    expect(revalidateTag.mock.calls).toEqual([['category:42', { expire: 90 }]])
+  })
+
   it('uses the built-in resource-change schema and applies declarative rules to old and new identifiers', async () => {
     const { tags, paths, POST } = testConsumer({
       secret,
@@ -294,6 +372,42 @@ describe('defineCache', () => {
     ])
   })
 
+  it('recognizes custom Resource Change V1 events from local schema configuration, not dataschema', async () => {
+    const { POST } = testConsumer({
+      secret,
+      schemas: { 'com.example.content.changed.v1': resourceChangeV1DataSchema },
+      tags: { article: 'article:[id]' },
+      rules: ({ tags }) => ({
+        'payload.collection.articles': [tags.article],
+      }),
+    })
+
+    const response = await POST(
+      signedRequest({
+        specversion: '1.0',
+        id: 'rev_custom_resource_change',
+        source,
+        type: 'com.example.content.changed.v1',
+        // This identifier is optional metadata and does not select the local validator.
+        dataschema: 'https://example.com/schemas/content/v1',
+        data: {
+          operation: 'update',
+          before: null,
+          after: { id: 'primary' },
+          affected: [
+            {
+              type: 'payload.collection.articles',
+              data: { id: '42' },
+            },
+          ],
+        },
+      }),
+    )
+
+    expect(response.status).toBe(200)
+    expect(revalidateTag).toHaveBeenCalledWith('article:42', { expire: 0 })
+  })
+
   it('expands flat mappings across previous and current identifiers and bounds cache planning', async () => {
     const { POST } = testConsumer({
       secret,
@@ -329,6 +443,79 @@ describe('defineCache', () => {
     expect(response.status).toBe(413)
     expect(revalidateTag).not.toHaveBeenCalled()
     expect(revalidatePath).not.toHaveBeenCalled()
+  })
+
+  it('enforces the operation budget cumulatively while expanding snapshots and affected resources', async () => {
+    const config = defineCache({
+      tags: { page: 'page:[id]' },
+      rules: ({ tags }) => ({
+        'payload.collection.pages': [tags.page],
+      }),
+    })
+    const state = config[CACHE_DEFINITION]
+    const runtimeConfig = {
+      tags: state.tagReferences,
+      paths: state.pathReferences,
+      tagHelpers: config.tags,
+      pathHelpers: config.paths,
+      schemas: state.schemas,
+      rules: state.rules,
+      profile: state.profile,
+      execute: state.execute,
+    }
+    const change = {
+      operation: 'update',
+      before: { id: 'before' },
+      after: { id: 'after' },
+      affected: [
+        { type: 'payload.collection.pages', data: { id: 'dependent-1' } },
+        { type: 'payload.collection.pages', data: { id: 'dependent-2' } },
+      ],
+    }
+
+    const budget = { limit: 2, used: 0 }
+    await expect(
+      planEvent(
+        {
+          specversion: '1.0',
+          id: 'rev_limit',
+          source,
+          type: 'payload.collection.pages',
+          data: change,
+        } as never,
+        change,
+        runtimeConfig as never,
+        budget as never,
+      ),
+    ).rejects.toThrow('Too many operations (max 2)')
+    expect(budget.used).toBe(2)
+  })
+
+  it('keeps bracketed slug values concrete when resolving path templates', async () => {
+    const { POST } = testConsumer({
+      secret,
+      paths: { article: '/articles/[slug]' },
+      rules: ({ paths }) => ({
+        'payload.collection.pages': [paths.article],
+      }),
+    })
+    const response = await POST(
+      signedRequest({
+        specversion: '1.0',
+        id: 'rev_bracket_slug',
+        source,
+        type: 'payload.collection.pages',
+        datacontenttype: 'application/json',
+        data: {
+          operation: 'update',
+          before: null,
+          after: { slug: '[draft]' },
+        },
+      }),
+    )
+
+    expect(response.status).toBe(200)
+    expect(revalidatePath).toHaveBeenCalledWith('/articles/%5Bdraft%5D')
   })
 
   it('deduplicates flat mapping operations for old and current identifiers', async () => {
@@ -646,6 +833,34 @@ describe('defineCache', () => {
     expect(revalidatePath).not.toHaveBeenCalled()
   })
 
+  it('does not trust an incoming dataschema URI or infer Resource Change from arbitrary event data', async () => {
+    const { POST } = makeConsumer()
+    const response = await POST(
+      signedRequest({
+        specversion: '1.0',
+        id: 'rev_untrusted_dataschema',
+        source,
+        type: 'com.example.unregistered.v1',
+        dataschema: 'https://attacker.example/schema/resource-change-v1',
+        data: {
+          operation: 'update',
+          before: null,
+          after: null,
+          affected: [
+            {
+              type: 'payload.collection.pages',
+              data: { locale: 'en', slug: 'untrusted' },
+            },
+          ],
+        },
+      }),
+    )
+
+    expect(response.status).toBe(200)
+    expect(revalidateTag).not.toHaveBeenCalled()
+    expect(revalidatePath).not.toHaveBeenCalled()
+  })
+
   it('validates the whole batch before running any cache operation', async () => {
     const { POST } = makeConsumer()
     const response = await POST(
@@ -699,6 +914,31 @@ describe('defineCache', () => {
         .status,
     ).toBe(403)
     expect(executed).not.toHaveBeenCalled()
+  })
+
+  it('snapshots the allowed source list when the handler is created', async () => {
+    const allowedSources: string[] = []
+    const { POST } = testConsumer({
+      secret,
+      allowedSources,
+      rules: () => ({ 'payload.collection.pages': ['pages'] }),
+    })
+    allowedSources.push(source)
+
+    const response = await POST(signedRequest(event({ operation: 'update' })))
+
+    expect(response.status).toBe(403)
+    expect(revalidateTag).not.toHaveBeenCalled()
+  })
+
+  it('rejects non-URI values in the allowed source configuration', () => {
+    expect(() =>
+      testConsumer({
+        secret,
+        allowedSources: ['https://example.com/schéma'],
+        rules: () => ({ 'payload.collection.pages': ['pages'] }),
+      }),
+    ).toThrow('allowedSources must contain absolute URIs')
   })
 
   it('validates custom schemas locally by exact event type', () => {
@@ -930,6 +1170,77 @@ describe('defineCache', () => {
     expect(search).not.toHaveBeenCalled()
   })
 
+  it('continues independent cache operations and reports failure when the logger throws', async () => {
+    const config = defineCache({
+      tags: { first: 'first', second: 'second' },
+      rules: ({ tags }) => ({ 'com.example.logger-failure': [tags.first, tags.second] }),
+    })
+    const POST = cacheInvalidationHandler({
+      config,
+      secret,
+      logger: {
+        error: () => {
+          throw new Error('logger failed')
+        },
+      },
+    })
+    revalidateTag.mockImplementation((tag) => {
+      if (tag === 'first') throw new Error('cache unavailable')
+    })
+
+    const response = await POST(
+      signedRequest({
+        specversion: '1.0',
+        id: 'rev_logger_failure',
+        source,
+        type: 'com.example.logger-failure',
+        data: {},
+      }),
+    )
+
+    expect(response.status).toBe(500)
+    expect(revalidateTag).toHaveBeenNthCalledWith(1, 'first', { expire: 0 })
+    expect(revalidateTag).toHaveBeenNthCalledWith(2, 'second', { expire: 0 })
+    expect(await response.json()).toMatchObject({
+      results: [
+        { operation: 'tag', status: 'failed', error: { code: 'CACHE_OPERATION_FAILED' } },
+        { operation: 'tag', status: 'success' },
+      ],
+    })
+  })
+
+  it('rejects unsupported async rule resolvers without leaking rejections or executing cache operations', async () => {
+    const resolver = async () => {
+      throw new Error('resolver rejected')
+    }
+    const config = defineCache({
+      tags: { event: 'event' },
+      rules: () => ({ 'com.example.async-rule': resolver as never }),
+    })
+    const POST = cacheInvalidationHandler({ config, secret })
+    const unhandled: unknown[] = []
+    const onUnhandled = (reason: unknown) => unhandled.push(reason)
+    process.on('unhandledRejection', onUnhandled)
+    try {
+      const response = await POST(
+        signedRequest({
+          specversion: '1.0',
+          id: 'rev_async_rule',
+          source,
+          type: 'com.example.async-rule',
+          data: {},
+        }),
+      )
+      await new Promise((resolve) => setTimeout(resolve, 0))
+
+      expect(response.status).toBe(400)
+      expect(revalidateTag).not.toHaveBeenCalled()
+      expect(unhandled).toEqual([])
+    } finally {
+      process.off('unhandledRejection', onUnhandled)
+    }
+  })
+
   it('inherits native tag profiles and passes literal route scopes without inferring types for URLs', async () => {
     const { POST } = testConsumer({
       secret,
@@ -1004,6 +1315,54 @@ describe('defineCache', () => {
     expect(
       (await POST(new Request('http://localhost/api/revalidate', { method: 'GET' }))).status,
     ).toBe(405)
+  })
+
+  it('rejects authenticated JSON bodies containing invalid UTF-8', async () => {
+    const { POST } = makeConsumer()
+    const bytes = Buffer.from(
+      JSON.stringify({
+        specversion: '1.0',
+        id: 'rev_binary',
+        source,
+        type: 'com.example.unknown',
+        data: {},
+      }),
+    )
+    const idOffset = bytes.indexOf(Buffer.from('rev_binary'))
+    expect(idOffset).toBeGreaterThan(0)
+    bytes[idOffset] = 0xff
+
+    const response = await POST(signedRequestBytes(bytes))
+
+    expect(response.status).toBe(400)
+    expect(revalidateTag).not.toHaveBeenCalled()
+    expect(revalidatePath).not.toHaveBeenCalled()
+  })
+
+  it('rejects an oversized CloudEvents batch before validating every event', async () => {
+    const { POST } = testConsumer({
+      secret,
+      maxEvents: 1,
+      rules: () => ({ 'payload.collection.pages': ['pages'] }),
+    })
+    const response = await POST(
+      signedRequest(
+        [
+          {
+            specversion: '1.0',
+            id: 'rev_first',
+            source,
+            type: 'payload.collection.pages',
+            data: {},
+          },
+          {},
+        ],
+        'application/cloudevents-batch+json',
+      ),
+    )
+
+    expect(response.status).toBe(413)
+    expect(revalidateTag).not.toHaveBeenCalled()
   })
 
   it('cancels a stalled unauthenticated body after the configured read deadline', async () => {

@@ -30,6 +30,8 @@ export default buildConfig({
 
 `source` must be a stable absolute URI for this Payload deployment. Each HTTP target needs a destination URL and Standard Webhooks secret. The plugin also accepts an explicit `http()` dispatcher or an application-owned `Dispatcher`.
 
+Payload events omit the optional CloudEvents `dataschema` by default. Set the plugin-level `dataschema` option to attach an application-owned absolute URI to all emitted events.
+
 ## Opt in centrally or locally
 
 Collections and globals are opt-in. Central configuration uses `collections` and `globals`:
@@ -89,7 +91,7 @@ Payload events use exact event types such as `payload.collection.articles` and `
 }
 ```
 
-The `dataschema` is `urn:klnap:revalidation:resource-change:v1`. Snapshots contain eligible public representation data; localized snapshots contain `locale` inside the snapshot. Relation reads default to depth zero. The producer uses Payload read access and field visibility rather than serializing privileged hook documents.
+Payload events omit CloudEvents `dataschema` by default. To attach application-owned schema metadata to every event from this producer, set `dataschema` to an absolute URI in the plugin options. The consumer still selects validators only from local event-type configuration and never fetches remote schemas. Snapshots contain eligible public representation data; localized snapshots contain `locale` inside the snapshot. Relation reads default to depth zero. The producer uses Payload read access and field visibility rather than serializing privileged hook documents.
 
 `before` is captured before the write. `after` is read from the published representation. `null` means that representation did not exist. A failed or unknown read is logged and prevents the event from being emitted; it is not converted to `null`.
 

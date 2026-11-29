@@ -17,10 +17,7 @@ export {
 export type { EventSelector } from './event-selector.js'
 export { matchesEventSelector } from './event-selector.js'
 export type { ResourceChangeV1, ResourceChangeV1Data } from './resource-changed-schema.js'
-export {
-  resourceChangeV1DataSchema,
-  resourceChangeV1DataSchemaUri,
-} from './resource-changed-schema.js'
+export { resourceChangeV1DataSchema } from './resource-changed-schema.js'
 export { validateStandardSchema } from './standard-schema.js'
 export type {
   DeliveryStatus,
