@@ -6,7 +6,7 @@ Only the latest published version receives fixes.
 
 ## Reporting a vulnerability
 
-Report vulnerabilities privately through [GitHub private vulnerability reporting](https://github.com/klnap/revalidation/security/advisories/new). Do not open a public issue. Expect an acknowledgement within a few days.
+Report vulnerabilities privately through [GitHub private vulnerability reporting](https://github.com/klnap/cache-invalidation/security/advisories/new). Do not open a public issue. Expect an acknowledgement within a few days.
 
 ## Scope
 

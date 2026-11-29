@@ -1,7 +1,7 @@
 {
   "$schema": "https://biomejs.dev/schemas/2.6.8/schema.json",
   "files": {
-    "includes": ["**", "!**/*.md", "!.github", "!**/scripts/await-registry.*"]
+    "includes": ["**", "!**/*.md", "!.github"]
   },
   "vcs": {
     "enabled": true,

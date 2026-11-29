@@ -5,23 +5,25 @@ type ReleaseOutcomeInput = {
   mode: string
   version: JobResult
   pack: JobResult
-  publish: JobResult
-  published: string
-  verify: JobResult
+  stage: JobResult
+  staged: string
 }
 
 export function releaseOutcome(
   input: ReleaseOutcomeInput,
-): 'no-release' | 'versioned' | 'published' {
+): 'bootstrap-required' | 'no-release' | 'versioned' | 'staged' {
   if (input.prepare !== 'success')
     throw new Error(`Release preparation ended with ${input.prepare}.`)
 
+  if (input.mode === 'bootstrap-required') {
+    if ([input.version, input.pack, input.stage].some((result) => result !== 'skipped')) {
+      throw new Error('The release workflow ran before the 0.0.0 package bootstrap was public.')
+    }
+    return 'bootstrap-required'
+  }
+
   if (input.mode === 'none') {
-    if (
-      [input.version, input.pack, input.publish, input.verify].some(
-        (result) => result !== 'skipped',
-      )
-    ) {
+    if ([input.version, input.pack, input.stage].some((result) => result !== 'skipped')) {
       throw new Error('The no-release mode ran a release job.')
     }
     return 'no-release'
@@ -30,7 +32,7 @@ export function releaseOutcome(
   if (input.mode === 'version') {
     if (
       input.version !== 'success' ||
-      [input.pack, input.publish, input.verify].some((result) => result !== 'skipped')
+      [input.pack, input.stage].some((result) => result !== 'skipped')
     ) {
       throw new Error('Changesets versioning did not complete cleanly.')
     }
@@ -38,18 +40,13 @@ export function releaseOutcome(
   }
 
   if (input.mode === 'publish') {
-    if (input.version !== 'skipped' || input.pack !== 'success' || input.publish !== 'success') {
-      throw new Error('The release was not packed, published, and independently verified.')
+    if (input.version !== 'skipped' || input.pack !== 'success' || input.stage !== 'success') {
+      throw new Error('The release was not packed and staged successfully.')
     }
-    if (input.published !== 'true') {
-      throw new Error(
-        'Changesets did not report a new npm publication; inspect npm and repair release metadata before retrying.',
-      )
+    if (input.staged !== 'true') {
+      throw new Error('npm staged publishing did not complete; inspect npm before retrying.')
     }
-    if (input.verify !== 'success') {
-      throw new Error('The release was not packed, published, and independently verified.')
-    }
-    return 'published'
+    return 'staged'
   }
 
   throw new Error(`Unknown Changesets release mode: ${input.mode || '(empty)'}.`)
@@ -61,15 +58,16 @@ if (import.meta.main) {
     mode: process.env.RELEASE_MODE ?? '',
     version: process.env.VERSION_RESULT as JobResult,
     pack: process.env.PACK_RESULT as JobResult,
-    publish: process.env.PUBLISH_RESULT as JobResult,
-    published: process.env.PUBLISHED ?? '',
-    verify: process.env.VERIFY_RESULT as JobResult,
+    stage: process.env.STAGE_RESULT as JobResult,
+    staged: process.env.STAGED ?? '',
   })
 
   const messages = {
+    'bootstrap-required': 'The 0.0.0 npm bootstrap is not public; Changesets were left untouched.',
     'no-release': 'No release required; no npm publication occurred.',
     versioned: 'Changesets Release PR was created or updated; no npm publication occurred.',
-    published: 'npm publication and release metadata were independently verified.',
+    staged:
+      'The npm artifact was staged; maintainer approval is still required before publication.',
   }
   console.log(messages[result])
 }
