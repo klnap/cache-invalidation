@@ -11,7 +11,7 @@ const revalidateTag = mock((_tag: string, _profile: unknown) => {})
 const revalidatePath = mock((_path: string, _type?: string) => {})
 mock.module('next/cache.js', () => ({ revalidateTag, revalidatePath }))
 const { cacheInvalidationHandler, defineCache } = await import('./index.js')
-const { planEvent } = await import('./runtime.js')
+const { planEvent } = await import('./planner.js')
 
 const secret = `whsec_${Buffer.from('consumer-test-secret').toString('base64')}`
 const source = 'https://cms.example/revalidation'
