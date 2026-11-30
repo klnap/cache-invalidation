@@ -1,7 +1,13 @@
 {
   "$schema": "https://biomejs.dev/schemas/2.6.8/schema.json",
   "files": {
-    "includes": ["**", "!**/*.md", "!.github"]
+    "includes": [
+      "**",
+      "!**/*.md",
+      "!.github",
+      "!example/**/next-env.d.ts",
+      "!example/payload/src/payload-types.ts"
+    ]
   },
   "vcs": {
     "enabled": true,

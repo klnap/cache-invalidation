@@ -172,6 +172,10 @@ The renamed package starts a separate version history at `0.0.0`. The initial bo
 - [Troubleshooting](./docs/troubleshooting.md)
 - [Migration from 0.5.x and release lifecycle](./docs/migration/0.5.x-to-0.0.0.md)
 
+## Development
+
+Run `bun run dev` from the package root to start the connected Payload producer and Next.js consumer playground. See [example/README.md](./example/README.md) for local setup and scenarios.
+
 ## License
 
 [MIT](./LICENSE)
