@@ -1,6 +1,6 @@
 import type { CollectionAfterChangeHook, CollectionBeforeDeleteHook } from 'payload'
 
-import type { Dispatcher } from '../../../core/index.js'
+import type { Dispatcher } from '../../../core/types.js'
 import { nestedReadRequest, type RevalidationChange } from '../lifecycle/helpers.js'
 import {
   clearPublicBefore,
@@ -96,7 +96,9 @@ const readPublicGlobalRepresentation = async (
       slug,
       locale: toTypedLocale(locale),
       fallbackLocale:
-        localization && localization.fallback ? toTypedLocale(localization.defaultLocale) : false,
+        localization === false || !localization.fallback
+          ? false
+          : toTypedLocale(localization.defaultLocale),
       depth: 0,
       draft: false,
       overrideAccess: false,

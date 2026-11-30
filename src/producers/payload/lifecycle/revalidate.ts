@@ -4,7 +4,7 @@ import type {
   GlobalAfterChangeHook,
 } from 'payload'
 
-import type { Dispatcher } from '../../../core/index.js'
+import type { Dispatcher } from '../../../core/types.js'
 import { resolveExcludeFields } from '../exclude-fields.js'
 import { isLocaleRestoreReq } from '../publish-all/restore-guard.js'
 import type { PayloadCacheInvalidationOptions } from '../revalidation-custom.js'

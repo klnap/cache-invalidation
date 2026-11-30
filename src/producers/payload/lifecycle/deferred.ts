@@ -5,7 +5,7 @@
  * Changes are deduplicated by (type, collection/global, locale, document, operation) before they are
  * dispatched, so a document in a locale is named once even when several writes in the transaction touched it.
  */
-import type { Dispatcher } from '../../../core/index.js'
+import type { Dispatcher } from '../../../core/types.js'
 import { postRevalidationChanges } from './dispatch.js'
 import type { RevalidationChange } from './types.js'
 

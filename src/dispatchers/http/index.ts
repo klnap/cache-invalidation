@@ -10,15 +10,17 @@ import {
 import {
   CLOUDEVENTS_BATCH_JSON,
   CLOUDEVENTS_JSON,
-  type CloudEvent,
-  type Dispatcher,
-  type DispatchInput,
-  type DispatchOutcome,
-  matchesEventSelector,
   serializeCloudEvent,
   serializeCloudEventBatch,
-  type TargetDispatchResult,
-} from '../../core/index.js'
+} from '../../core/cloudevents.js'
+import { matchesEventSelector } from '../../core/event-selector.js'
+import type {
+  Dispatcher,
+  DispatchInput,
+  DispatchOutcome,
+  TargetDispatchResult,
+} from '../../core/types.js'
+import type { CloudEvent } from '../../core/cloudevents.js'
 import { type TargetConfig, toTargetList, validateTarget } from './targets.js'
 
 export type { CacheInvalidationTarget, TargetConfig } from './targets.js'

@@ -2,6 +2,13 @@
 const config = {
   forbidden: [
     {
+      name: 'integrations-no-core-barrel-imports',
+      severity: 'error',
+      comment: 'internal integrations import core leaf modules; core/index.ts is the public barrel',
+      from: { path: '^src/(producers|consumers|dispatchers)/' },
+      to: { path: '^src/core/index\\.ts$' },
+    },
+    {
       name: 'no-circular',
       severity: 'error',
       from: {},

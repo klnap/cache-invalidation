@@ -1,5 +1,5 @@
 import type { CollectionConfig, Config, GlobalConfig, Plugin } from 'payload'
-import type { Dispatcher, DispatchInput, DispatchOutcome } from '../../core/index.js'
+import type { Dispatcher, DispatchInput, DispatchOutcome } from '../../core/types.js'
 import { isAbsoluteUri } from '../../core/uri.js'
 import { type HttpDispatcherConfig, http } from '../../dispatchers/http/index.js'
 import { normalizeExcludeFields } from './exclude-fields.js'
