@@ -28,8 +28,10 @@ for the current surface.
 
 ## Peer dependencies
 
-`payload` and `next` are optional peer dependencies. `@standard-schema/spec` defines the schema
-interface; Valibot provides the built-in Payload schema.
+`payload` and `next` are optional peer dependencies. `@standard-schema/spec` defines the public
+schema interface. The built-in Resource Change V1 validator implements that interface directly;
+application schemas may use any Standard Schema implementation. Valibot is used by development
+fixtures and examples, not required at runtime by the package.
 
 ## Runtime
 
