@@ -17,6 +17,12 @@
 
 The renamed package has an independent version history. The npm registry records `0.0.0-stage`, `0.0.0`, `0.1.0` and `0.2.0`; the first normal release was `0.1.0`. The changes under `Unreleased` above are not part of the published `0.2.0` release.
 
+## 0.3.1
+
+### Patch Changes
+
+- b697785: Clarify the Payload public-state contract, webhook quick start, and Next.js configuration guidance.
+
 ## 0.3.0
 
 ### Minor Changes
