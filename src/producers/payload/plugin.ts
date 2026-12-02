@@ -1,7 +1,6 @@
 import type { CollectionConfig, Config, GlobalConfig, Plugin } from 'payload'
-import type { Dispatcher, DispatchInput, DispatchOutcome } from '../../core/types.js'
+import type { Dispatcher } from '../../core/types.js'
 import { isAbsoluteUri } from '../../core/uri.js'
-import { type HttpDispatcherConfig, http } from '../../dispatchers/http/index.js'
 import { normalizeExcludeFields } from './exclude-fields.js'
 import {
   createCaptureCollectionPublicBeforeChange,
@@ -36,11 +35,6 @@ type ConfigWithRevalidationMarker = Config & {
   [REVALIDATION_PLUGIN_APPLIED]?: true
 }
 
-export type DispatcherConfig = Dispatcher | HttpDispatcherConfig
-export type DispatcherSelection =
-  | DispatcherConfig
-  | { default: DispatcherConfig; fallback?: DispatcherConfig }
-
 export type MediaPluginConfig =
   | CollectionConfig
   | {
@@ -51,7 +45,7 @@ export type MediaPluginConfig =
 export type PluginSchemaExcludeConfig = boolean | PayloadCacheInvalidationOptions
 
 export type PayloadCacheInvalidationPluginConfig = {
-  dispatcher: DispatcherSelection
+  dispatcher: Dispatcher
   /** Stable absolute CloudEvents source URI for this producer. */
   source: string
   /** Optional absolute CloudEvents schema URI attached to emitted events. */
@@ -68,38 +62,6 @@ export type PayloadCacheInvalidationPluginConfig = {
   collections?: Record<string, PluginSchemaExcludeConfig>
   /** Per global slug. Local `custom.cacheInvalidation` overrides these options. */
   globals?: Record<string, PluginSchemaExcludeConfig>
-}
-
-const resolveDispatcherConfig = (selection: DispatcherConfig): Dispatcher => {
-  if ('dispatch' in selection && typeof selection.dispatch === 'function') return selection
-  if ('targets' in selection && selection.targets && typeof selection.targets === 'object') {
-    return http(selection)
-  }
-  throw new TypeError(
-    'cacheInvalidation: dispatcher must implement Dispatcher or HTTP config contract',
-  )
-}
-
-const resolveDispatcher = (selection: DispatcherSelection): Dispatcher => {
-  if ('default' in selection) {
-    const primary = resolveDispatcherConfig(selection.default)
-    const fallback = selection.fallback ? resolveDispatcherConfig(selection.fallback) : undefined
-    if (!fallback) return primary
-
-    return {
-      async dispatch(input: DispatchInput): Promise<DispatchOutcome> {
-        try {
-          const first = await primary.dispatch(input)
-          if (first.status === 'accepted') return first
-          if (first.status === 'unknown' || first.status === 'rejected') return first
-          return fallback.dispatch(input)
-        } catch {
-          return fallback.dispatch(input)
-        }
-      },
-    }
-  }
-  return resolveDispatcherConfig(selection)
 }
 
 const appendHook = <T>(existing: T[] | T | undefined, hook: T): T[] => {
@@ -152,14 +114,16 @@ const validateRevalidationExcludeFieldsOnConfig = (
  */
 export function cacheInvalidation(config: PayloadCacheInvalidationPluginConfig): Plugin {
   const enabled = config.enabled !== false
-  const resolvedDispatcher = resolveDispatcher(config.dispatcher)
+  if (!config.dispatcher || typeof config.dispatcher.dispatch !== 'function') {
+    throw new TypeError('cacheInvalidation: dispatcher must implement Dispatcher')
+  }
   if (!isAbsoluteUri(config.source)) {
     throw new TypeError('cacheInvalidation: source must be an absolute URI')
   }
   if (config.dataschema !== undefined && !isAbsoluteUri(config.dataschema)) {
     throw new TypeError('cacheInvalidation: dataschema must be an absolute URI')
   }
-  const dispatcher = resolvedDispatcher
+  const dispatcher = config.dispatcher
   const pluginExcludeFields = config.excludeFields
   const { collection: mediaCollectionOverride, excludeFields: mediaPluginExcludeFields } =
     resolveMediaPluginConfig(config.media)

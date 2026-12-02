@@ -1,10 +1,8 @@
 /** Barrel — prefer importing from focused modules in new code. */
 
 export { dispatchRevalidationChanges } from './deferred.js'
-export { postRevalidationChanges } from './dispatch.js'
 export { docsContentEqual, hasLocaleData } from './doc-content.js'
 export { isUnpublishedStatus } from './draft-status.js'
-export { readCollectionIdentity } from './identifiers.js'
 export {
   getRequestLocale,
   isDraftSave,

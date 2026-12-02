@@ -20,8 +20,6 @@ export type PayloadCacheInvalidationOptions = {
   excludeFields?: string[]
   filter?: (change: RevalidationFilterContext) => boolean
   projection?: (context: RevalidationProjectionContext) => RevalidationSnapshot
-  /** Field used to sort adjacent documents. Defaults to Payload's `_order`. */
-  orderField?: string
 }
 
 /** Shape for collection/global `custom.cacheInvalidation`. */

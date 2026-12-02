@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'bun:test'
 import type { Config } from 'payload'
 
-import type { DispatchOutcome } from '../../core'
 import { http } from '../../dispatchers/http/index.js'
 
 import { cacheInvalidation } from './plugin.ts'
@@ -61,7 +60,7 @@ describe('cacheInvalidation plugin', () => {
         source,
         dispatcher: { targets: {} } as never,
       }),
-    ).toThrow('http dispatcher requires targets')
+    ).toThrow('dispatcher must implement Dispatcher')
     expect(() =>
       cacheInvalidation({
         source: 'not-an-absolute-uri',
@@ -110,9 +109,7 @@ describe('cacheInvalidation plugin', () => {
     const plugin = cacheInvalidation({
       source,
       dispatcher: {
-        default: {
-          dispatch: async () => ({ status: 'accepted' as const, results: [] }),
-        },
+        dispatch: async () => ({ status: 'accepted' as const, results: [] }),
       },
     })
 
@@ -164,107 +161,15 @@ describe('cacheInvalidation plugin', () => {
     expect(() => plugin({ ...once })).toThrow('plugin is already applied')
   })
 
-  it('uses dispatcher default/fallback on failed', async () => {
-    const calls: string[] = []
-    const primary = {
-      dispatch: async (_input: unknown) => {
-        calls.push('default')
-        return {
-          status: 'failed' as const,
-          results: [
-            { target: 'website', deliveryId: 'wh_1', status: 'failed' as const, attempts: 1 },
-          ],
-        }
-      },
-    }
-    const fallback = {
-      dispatch: async (_input: unknown) => {
-        calls.push('fallback')
-        return { status: 'accepted' as const, results: [] }
-      },
-    }
-    const plugin = cacheInvalidation({
-      source,
-      dispatcher: { default: primary, fallback },
-    })
-
-    await plugin({ collections: [], globals: [] } as unknown as Config)
-
-    const { postRevalidationChanges } = await import('./lifecycle/helpers.ts')
-    await postRevalidationChanges({
-      changes: [
-        {
-          type: 'collection',
-          slug: 'projects',
-          operation: 'update',
-          locale: 'pl',
-          doc: { id: '1', slug: 'a' },
-          before: { id: '1', slug: 'a' },
-          after: { id: '1', slug: 'a' },
-        },
-      ],
-      source,
-      logger: { warn: () => {}, info: () => {}, error: () => {} },
-      dispatcher: {
-        async dispatch(input) {
-          const first = (await primary.dispatch(input)) as DispatchOutcome
-          if (first.status === 'accepted') return first
-          if (first.status === 'unknown' || first.status === 'rejected') return first
-          return fallback.dispatch(input)
-        },
-      },
-    })
-
-    expect(calls).toEqual(['default', 'fallback'])
-  })
-
-  it('uses fallback when default dispatch throws', async () => {
-    const calls: string[] = []
-    const primary = {
-      dispatch: async (_input: unknown) => {
-        calls.push('default')
-        throw new Error('HTTP 503 Service Unavailable')
-      },
-    }
-    const fallback = {
-      dispatch: async (_input: unknown) => {
-        calls.push('fallback')
-        return { status: 'accepted' as const, results: [] }
-      },
-    }
-    const plugin = cacheInvalidation({
-      source,
-      dispatcher: { default: primary, fallback },
-    })
-
-    await plugin({ collections: [], globals: [] } as unknown as Config)
-
-    const { postRevalidationChanges } = await import('./lifecycle/helpers.ts')
-    await postRevalidationChanges({
-      changes: [
-        {
-          type: 'collection',
-          slug: 'projects',
-          operation: 'update',
-          locale: 'pl',
-          doc: { id: '1' },
-          before: { id: '1' },
-          after: { id: '1' },
-        },
-      ],
-      source,
-      logger: { warn: () => {}, info: () => {}, error: () => {} },
-      dispatcher: {
-        async dispatch(input) {
-          try {
-            return await primary.dispatch(input)
-          } catch {
-            return fallback.dispatch(input)
-          }
-        },
-      },
-    })
-
-    expect(calls).toEqual(['default', 'fallback'])
+  it('rejects legacy inline transport and fallback configuration', () => {
+    expect(() =>
+      cacheInvalidation({
+        source,
+        dispatcher: {
+          default: { dispatch: async () => ({ status: 'failed' as const, results: [] }) },
+          fallback: { dispatch: async () => ({ status: 'accepted' as const, results: [] }) },
+        } as never,
+      }),
+    ).toThrow('dispatcher must implement Dispatcher')
   })
 })

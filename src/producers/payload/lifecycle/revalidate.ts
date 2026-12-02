@@ -12,7 +12,7 @@ import {
   normalizeCollectionRevalidation,
   normalizeGlobalRevalidation,
 } from '../revalidation-custom.js'
-import { dispatchRevalidationChanges, isRevalidationOrderOnly } from './deferred.js'
+import { dispatchRevalidationChanges } from './deferred.js'
 import { docsContentEqual } from './doc-content.js'
 import { getOperation, isDraftSave, listLocales } from './helpers.js'
 import {
@@ -21,14 +21,12 @@ import {
   revalidationLogError,
   revalidationSubject,
 } from './log.js'
-import { resolveOrderableNeighborChanges } from './orderable-neighbors.js'
 import {
   clearPublicBefore,
   isPublicSnapshot,
   type PublicSnapshot,
   projectPayloadSnapshot,
   readPublicSnapshot,
-  readPublishedRepresentation,
   takePublicBefore,
 } from './public-snapshots.js'
 import type { RevalidateArgs, RevalidationChange } from './types.js'
@@ -146,7 +144,6 @@ const run = async (
     seen.add(key)
     const projectedBefore = before ? project(before, args, locale, operation, effective) : null
     const projectedAfter = after ? project(after, args, locale, operation, effective) : null
-    const previousOrderKey = before?.[effective.orderField ?? '_order']
     changes.push({
       type,
       slug,
@@ -155,52 +152,12 @@ const run = async (
       doc: (after ?? before ?? {}) as Record<string, unknown>,
       before: projectedBefore,
       after: projectedAfter,
-      ...(typeof previousOrderKey === 'string'
-        ? {
-            previousOrder: {
-              key: previousOrderKey,
-              visible: before !== null,
-              orderOnly: isRevalidationOrderOnly(req),
-            },
-          }
-        : {}),
     })
   }
 
   if (!changes.length) {
     revalidationLog.skip(logger, revalidationSubject(args), 'unchanged public state')
     return
-  }
-
-  if ('collection' in args && (args.collection.orderable || effective.orderField)) {
-    const neighbors = await resolveOrderableNeighborChanges({
-      req,
-      collectionSlug: slug,
-      changes,
-      orderField: effective.orderField ?? '_order',
-      draftsEnabled: Boolean(
-        args.collection.versions &&
-          typeof args.collection.versions === 'object' &&
-          args.collection.versions.drafts,
-      ),
-      toChange: (neighbor, locale) => ({
-        type: 'collection',
-        slug,
-        operation: 'update',
-        locale,
-        doc: neighbor,
-      }),
-    })
-    for (const neighbor of neighbors) {
-      const parent = changes.find((change) => change.locale === neighbor.locale)
-      const id = neighbor.doc.id
-      if (!parent || (typeof id !== 'string' && typeof id !== 'number')) continue
-      const publicNeighbor = await readPublishedRepresentation(req, slug, id, neighbor.locale)
-      if (!publicNeighbor) continue
-      const snapshot = addRepresentationFields(publicNeighbor, args, neighbor.locale)
-      const data = project(snapshot, args, neighbor.locale, 'update', effective)
-      parent.affected = [...(parent.affected ?? []), { type: `payload.collection.${slug}`, data }]
-    }
   }
 
   logRevalidateDispatch(

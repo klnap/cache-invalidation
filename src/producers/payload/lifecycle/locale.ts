@@ -1,6 +1,5 @@
 import type { PayloadRequest, TypedLocale } from 'payload'
 import { isPublishAllLocales } from '../publish-all/request-flags.js'
-import { isRevalidationAllLocales } from './deferred.js'
 import { getOperation } from './operation.js'
 import type { RevalidateArgs } from './types.js'
 
@@ -54,7 +53,6 @@ export const resolveChangedLocales = ({
 }): string[] => {
   if (getOperation(args) === 'delete') return locales
   if (isPublishAllLocales(args.req)) return locales
-  if (isRevalidationAllLocales(args.req)) return locales
   const locale = getRequestLocale(args.req)
   if (locale) return [locale]
   return locales
