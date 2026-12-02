@@ -61,7 +61,7 @@ rules: ({ paths }) => ({
 })
 ```
 
-With Next.js 16 Cache Components, enable `cacheComponents: true` and explicitly set `partialPrefetching: true` in `next.config.ts` to use `use cache` and `cacheTag()` without the configuration warning. Set it to `false` only while migrating an existing app's legacy full-prefetch behavior.
+With Next.js 16 Cache Components, enable `cacheComponents: true`. Next.js recommends explicitly selecting `partialPrefetching: true` or `false` to set the framework's prefetch behavior and avoid a configuration warning. `true` enables Partial Prefetching; `false` retains legacy full-prefetch behavior, which is useful during migration. These are Next.js settings, not package requirements.
 
 ## Route Handler
 
@@ -77,7 +77,7 @@ export const POST = cache.handler({
 })
 ```
 
-Handler options are `secret`, `allowedSources`, `maxBodyBytes`, `bodyTimeoutMs`, `maxEvents`, `maxOperations`, `executionTimeoutMs`, and `logger`. Defaults are 256 KiB per body, 15 seconds to read the body, 100 events, 1,000 planned operations, and 15 seconds for application-owned execution. Limits are checked when the handler is created. HTTP signature, source policy and delivery limits are described in the [README](../README.md#public-contracts).
+Handler options are `secret`, `allowedSources`, `maxBodyBytes`, `bodyTimeoutMs`, `maxEvents`, `maxOperations`, `executionTimeoutMs`, and `logger`. Defaults are 256 KiB per body, 15 seconds to read the body, 100 events, 1,000 planned operations, and 15 seconds for application-owned execution. Limits are checked when the handler is created. HTTP signature, source policy and delivery limits are described in the [README](../README.md#http-delivery).
 
 ## Tags, paths and profiles
 
@@ -102,16 +102,10 @@ Native profile names and values pass through unchanged; the library does not ran
 
 ## Custom schemas and programmable rules
 
-Register application-owned Standard Schema V1 validators by exact CloudEvents type. The event data type is inferred from schema output. Without a local schema, custom event data remains `unknown`; `dataschema` is metadata and is never fetched.
+Register an application-owned Standard Schema V1 validator by exact CloudEvents type. The event data type is inferred from its schema output. Without a local schema, custom event data remains `unknown`; `dataschema` is metadata and is never fetched. The validator implementation belongs to your application and is not a package runtime dependency.
 
 ```ts
-import * as v from 'valibot'
-
-const productChanged = v.object({
-  id: v.string(),
-  slug: v.string(),
-  categoryIds: v.array(v.string()),
-})
+import { productChanged } from '@/schemas/product-changed' // Application-owned Standard Schema V1 validator
 
 const customCache = defineCache({
   schemas: { 'catalog.product.changed': productChanged },
@@ -129,7 +123,7 @@ const customCache = defineCache({
 })
 ```
 
-Install the schema library (for example, `valibot`) in your application; it is not a package runtime dependency. `on(type, resolver)` binds a resolver to an exact event type and gives it that type's validated schema output.
+`productChanged` is supplied by the application using its chosen Standard Schema V1-compatible validator. `on(type, resolver)` binds a resolver to an exact event type and gives it that type's validated schema output.
 
 Use programmable rules when cache dependencies need application-specific expansion, such as relationships or a collection of route values. The typed helpers still construct declared tags and paths. Keep resolvers synchronous and side-effect-free: they run during full-request planning. An async resolver is rejected before cache execution.
 
@@ -170,4 +164,4 @@ The adapter calls Next.js `revalidateTag(tag, profile)` and `revalidatePath(path
 
 A Route Handler marks matching cache data or paths for revalidation on a later visit. It does not synchronously regenerate every route, refresh open browsers, invalidate an external CDN, or coordinate independent Next.js instances. Those behaviors depend on Next.js and deployment configuration.
 
-The generic [`createWebhookHandler()`](../README.md#b-framework-independent-producer--http--application-owned-consumer) is available when an application wants to validate events and implement its own cache operations instead of using Next.js planning.
+The generic [`createWebhookHandler()`](../README.md#framework-independent-producer--http--consumer) is available when an application wants to validate events and implement its own cache operations instead of using Next.js planning.

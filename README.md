@@ -1,53 +1,65 @@
 # `@klnap/cache-invalidation`
 
-Event-driven cache invalidation for independent applications. A producer describes a domain change as a CloudEvent, a dispatcher delivers it, and each consumer decides which of its own cache resources to invalidate. The core is framework-independent; Payload CMS, HTTP delivery and Next.js are optional integrations.
+Framework-independent, event-driven cache invalidation for distributed applications, with optional Payload CMS and Next.js integrations.
 
-This package provides an interoperable event contract, signed HTTP delivery and an authenticated receiver. It is not a cache server, event broker, durable queue or workflow engine.
+**Producer → Dispatcher → Consumer.** Producer describes a change; dispatcher delivers a CloudEvent; consumer chooses local cache resources to invalidate. The package does not store cache entries or persist delivery.
 
-## Install
+## Features
+
+- Framework-independent core and CloudEvents 1.0 contract.
+- Signed HTTP delivery using Standard Webhooks.
+- Optional Payload CMS producer and Next.js consumer.
+- Typed cache tags and invalidation rules.
+- Custom producers, dispatchers and consumers.
+
+## Installation
 
 ```sh
+bun add @klnap/cache-invalidation
+# or
 npm install @klnap/cache-invalidation
 ```
 
-Install `payload` or `next` only in applications using those adapters. The package root and generic HTTP consumer do not load either framework.
+Payload and Next.js are optional peer dependencies.
 
 ## Choose an integration
 
-### A. Payload CMS → HTTP → Next.js
+### Payload CMS → HTTP → Next.js
 
-This path uses the built-in Payload Resource Change V1 events. The Next.js consumer validates those events itself; a custom schema library is not needed.
+The Payload adapter emits CloudEvents with its own Resource Change V1 data contract; this is not a native Payload event format. It tracks resources whose public representations are readable anonymously. Resources not readable anonymously are not tracked; do not broaden access solely for invalidation.
 
-Generate a Standard Webhooks secret once and configure the same value in the Payload producer and Next.js receiver:
+Generate a Standard Webhooks secret once and configure the same value on the producer target and receiver. Set the target URL to your receiver endpoint, for example `https://shop.example.com/api/invalidate`:
 
 ```sh
 export CACHE_INVALIDATION_SECRET="whsec_$(openssl rand -base64 32 | tr -d '\n')"
+export CACHE_INVALIDATION_URL="https://shop.example.com/api/invalidate"
 ```
+
+`source` is the stable CloudEvents identity of the producer; `url` is where it sends the HTTP request.
 
 Payload producer (`payload.config.ts`):
 
 ```ts
-import { buildConfig } from 'payload'
 import { cacheInvalidation } from '@klnap/cache-invalidation/producers/payload'
 import { http } from '@klnap/cache-invalidation/dispatchers/http'
 
-export default buildConfig({
-  plugins: [
-    cacheInvalidation({
-      source: 'https://cms.example.com',
-      collections: { products: true },
-      dispatcher: http({
-        targets: {
-          website: {
-            url: process.env.CACHE_INVALIDATION_URL!,
-            secret: process.env.CACHE_INVALIDATION_SECRET!,
-          },
+const plugins = [
+  cacheInvalidation({
+    source: 'https://cms.example.com',
+    collections: { products: true },
+    dispatcher: http({
+      targets: {
+        website: {
+          url: process.env.CACHE_INVALIDATION_URL!,
+          secret: process.env.CACHE_INVALIDATION_SECRET!,
         },
-      }),
+      },
     }),
-  ],
-})
+  }),
+]
 ```
+
+Pass `plugins` to Payload's `buildConfig()`.
 
 Next.js cache definition (`src/cache.ts`):
 
@@ -56,16 +68,14 @@ import 'server-only'
 import { defineCache } from '@klnap/cache-invalidation/consumers/next'
 
 export const cache = defineCache({
-  tags: {
-    product: 'product:[id]',
-  },
+  tags: { product: 'product:[id]' },
   rules: ({ tags }) => ({
     'payload.collection.products': [tags.product],
   }),
 })
 ```
 
-Route Handler (`app/api/invalidate/route.ts`):
+Authenticated Route Handler (`app/api/invalidate/route.ts`):
 
 ```ts
 import { cache } from '@/cache'
@@ -76,7 +86,7 @@ export const POST = cache.handler({
 })
 ```
 
-Tag the cached product using the same helper:
+Attach the generated tag to the cached data (`'use cache'` requires Cache Components):
 
 ```ts
 import { cacheTag } from 'next/cache'
@@ -85,27 +95,15 @@ import { cache } from '@/cache'
 export async function getProduct(id: string) {
   'use cache'
   cacheTag(cache.tags.product({ id }))
-  return loadProduct(id) // application-owned database read
+  return loadProduct(id) // application-owned read
 }
 ```
 
-For `use cache` and `cacheTag()`, enable Cache Components in `next.config.ts`:
+Enable `cacheComponents: true` in `next.config.ts` for Cache Components. Next.js 16 recommends explicitly selecting `partialPrefetching: true` or `false`; this is framework configuration, not a package requirement. Verify by loading a product, publishing an edit, then requesting it again. Automatic delivery is asynchronous and best effort: an immediate read may be stale, and webhook acceptance does not prove regeneration. For explicit post-commit delivery, see [Payload transaction timing](docs/payload.md#transaction-timing); advanced rules are in the [Next.js guide](docs/next.md).
 
-```ts
-import type { NextConfig } from 'next'
+### Framework-independent producer → HTTP → consumer
 
-const nextConfig: NextConfig = {
-  cacheComponents: true,
-  partialPrefetching: true,
-}
-export default nextConfig
-```
-
-Verify the first invalidation by loading a product once to populate the cache, editing and publishing it in Payload, then loading it again. Payload schedules automatic delivery asynchronously as best effort, and its ordinary hooks run before commit: an immediate read after save may still observe the old value, and delivery can race with a cache refill. A successful Route Handler response means the event was accepted by that handler; it does not prove a later request has regenerated every cache. For an application-owned transaction, use the explicit post-commit workflow in [Payload integration](docs/payload.md#transaction-timing). See [Next.js integration](docs/next.md) for profiles, paths and advanced rules.
-
-### B. Framework-independent producer → HTTP → application-owned consumer
-
-Neither Payload nor Next.js is required. Configure the producer and dispatcher once; `emit()` describes one domain change:
+Neither framework is required. Configure the producer once; `emit()` describes a domain change:
 
 ```ts
 import { createCacheInvalidationProducer } from '@klnap/cache-invalidation'
@@ -118,7 +116,6 @@ export const producer = createCacheInvalidationProducer({
       website: {
         url: process.env.CACHE_INVALIDATION_URL!,
         secret: process.env.CACHE_INVALIDATION_SECRET!,
-        filter: { type: 'catalog.product.updated' },
       },
     },
   }),
@@ -130,115 +127,50 @@ const outcome = await producer.emit({
 })
 ```
 
-`createWebhookHandler()` returns `(request: Request) => Promise<Response>`. Mount it in a runtime that accepts Fetch-standard request and response objects. This example uses Bun as the host; Bun is not required by the package or by the handler:
+`createWebhookHandler()` returns `(request: Request) => Promise<Response>`. Mount it in your runtime; routing and cache operations are application-owned:
 
 ```ts
 import { createWebhookHandler } from '@klnap/cache-invalidation/consumers/http'
 
-const webhook = createWebhookHandler({
+export const handler = createWebhookHandler({
   secret: process.env.CACHE_INVALIDATION_SECRET!,
   allowedSources: ['https://catalog.example.com'],
   async onEvents(events) {
-    // Application-owned function. Without a local schema, event data is `unknown`.
-    await invalidateApplicationCache(events)
+    await invalidateApplicationCache(events) // application-owned
   },
 })
 ```
 
-```ts
-Bun.serve({
-  port: 8080,
-  async fetch(request) {
-    const url = new URL(request.url)
-    if (url.pathname !== '/events') return new Response('Not found', { status: 404 })
-    if (request.method !== 'POST') {
-      return new Response('Method not allowed', { status: 405, headers: { Allow: 'POST' } })
-    }
-    try {
-      return await webhook(request)
-    } catch {
-      return new Response('Internal server error', { status: 500 })
-    }
-  },
-})
-```
+Without a schema, event data is `unknown`; a matching Standard Schema V1 validator provides validated, inferred data. Event identity is `(source, id)`. Persistent idempotency and retry-safe effects are application-owned.
 
-`invalidateApplicationCache` is application-owned. This minimal callback does not implement durable deduplication. HTTP retries reuse `(source, id)`; if repeated application effects are unsafe, persist a validated event or derived job under a unique `(source, id)` key and coordinate that record with the effect according to the application's storage guarantees. The library does not provide persistent idempotency storage. With `schemas` omitted or `{}`, callback data is `unknown`. A non-empty Standard Schema map validates matching event types and ignores unmapped types; any configured schema failure rejects the complete batch before the callback. If the callback fails after partial effects, the handler returns a sanitized `500`; it cannot roll those effects back, and a retried request may invoke the callback again.
+## Public API
 
-Common receiver responses: `401` means signature or timestamp verification failed; `403` means the verified event source is not allowed; `413` means a body/event limit was exceeded; `415` means the CloudEvents media type is unsupported; `400` means the event envelope or configured schema is invalid.
+| Task | Import | Main exports |
+| --- | --- | --- |
+| Create events and implement transports | `@klnap/cache-invalidation` | `createCacheInvalidationProducer`, `CloudEvent`, `Dispatcher`, `DispatchOutcome` |
+| Produce Payload changes | `@klnap/cache-invalidation/producers/payload` | `cacheInvalidation`, `deferCacheInvalidationUntilCommit` |
+| Deliver over HTTP | `@klnap/cache-invalidation/dispatchers/http` | `http`, `HttpDispatcherConfig`, `TargetConfig` |
+| Receive generic webhooks | `@klnap/cache-invalidation/consumers/http` | `createWebhookHandler` |
+| Plan and execute Next.js invalidation | `@klnap/cache-invalidation/consumers/next` | `defineCache` |
 
-`producer.emit()` returns a `DispatchOutcome`. For application-owned durable recovery, provide a custom `Dispatcher` that persists the CloudEvent it receives before delivery, or persist the received `(source, id)` identity with the consumer's own job. Identity is the pair `(source, id)`; HTTP retries reuse the same event and delivery IDs. A new `emit()` call creates a new logical event. The package does not provide durable storage or exactly-once processing.
+See the [Payload](docs/payload.md) and [Next.js](docs/next.md) guides for integration details.
 
-## Public contracts
+## HTTP delivery
 
-### Producers and dispatchers
+`http({ targets })` routes events to named targets. Exact `source` and `type` filters combine with AND. Retries preserve CloudEvent `(source, id)` and delivery identity, refreshing signature timestamps. The attempt timeout is capped at 15 seconds, but the 5-second overall deadline takes precedence and can abort it sooner. HTTP 408, 429 and 5xx responses are retried; valid `Retry-After` values are honored within the deadline. Other 4xx responses and redirects are terminal. Defaults are 100 events and 256 KiB per request. Outcomes distinguish `accepted`, `skipped`, `partial`, `rejected`, `failed` and `unknown`. A 2xx confirms transport acceptance only; `skipped` means no delivery was attempted, and timeouts may be unknown if the receiver already acted.
 
-`createCacheInvalidationProducer({ source, dispatcher })` binds a stable absolute CloudEvents source to a `Dispatcher`. `emit({ type, data, subject, datacontenttype, dataschema, extensions })` validates JSON-compatible data, creates a CloudEvent 1.0 event with an ID and time, and calls the dispatcher. It returns the dispatch outcome; invalid input/configuration throws. A thrown custom dispatcher is reported as `unknown`, since its exception cannot establish whether a receiver acted.
+## Security and reliability
 
-The public dispatcher contract is:
+HTTP verifies Standard Webhooks HMAC signatures. Keep the `whsec_` key server-side and use HTTPS in production. Source allowlists do not independently authenticate senders. Timestamp validation bounds replay age, not replay within its window. Persistent idempotency is application-owned; delivery is neither durable nor exactly once.
 
-```ts
-type Dispatcher = {
-  dispatch(input: DispatchInput): Promise<DispatchOutcome>
-}
-```
+Payload snapshots use anonymous access control, not privileged hook documents. Ordinary hooks run before commit, so automatic delivery can race with a cache refill. Use explicit deferral when the application owns the transaction. Next.js uses native cache semantics; a webhook response does not guarantee regeneration, browser refresh, CDN invalidation or multi-instance coordination. See the [security policy](SECURITY.md).
 
-Custom dispatchers own their transport and delivery guarantees. `http({ targets })` is the provided HTTP implementation. Payload accepts a `Dispatcher`; there is no implicit HTTP configuration or fallback dispatcher.
+## Compatibility
 
-### CloudEvents and schemas
-
-HTTP uses CloudEvents 1.0 structured JSON: `application/cloudevents+json` for one event and `application/cloudevents-batch+json` for a batch. Required attributes are `specversion`, `id`, `source` and `type`; other standard attributes are optional as allowed by the event format. `data` and `data_base64` cannot both occur. CloudEvent identity is `(source, id)`.
-
-Payload emits the optional Resource Change V1 data contract, with independent `before` and `after` snapshots. `null` means a resource representation was genuinely absent; acquisition failure is not deletion. Custom event data stays `unknown` until validated. Consumers select Standard Schema V1 validators through trusted local configuration. `dataschema` is metadata and is never fetched. Payload and Next.js behavior is detailed in their guides.
-
-### HTTP delivery and outcomes
-
-The HTTP dispatcher uses named, server-configured targets. No filter means a target accepts all events; configured exact `source` and `type` filters are applied to each event and combine with AND. Multiple values within one selector are alternatives. Explicit target selection narrows recipients and does not bypass filters. A media event remains a media event for filtering: the dispatcher does not inspect Payload-specific affected resources.
-
-HTTP dispatcher options are `timeoutMs`, `deadlineMs`, `retries`, `retryDelayMs`, `maxEventItems`, `maxBodyBytes` and `allowInsecure`. Defaults are:
-
-| Option | Default | Meaning |
-| --- | ---: | --- |
-| `timeoutMs` | 15,000 ms | Maximum duration of one request attempt. |
-| `deadlineMs` | 5,000 ms | Total budget for preparation, routing, retries, backoff, targets and batches. |
-| `retries` | 2 | Retry count after the initial attempt; at most 3 attempts. |
-| `retryDelayMs` | 200 ms | Initial exponential backoff base with jitter. |
-| `maxEventItems` | 100 | Maximum events in a batch. |
-| `maxBodyBytes` | 256 KiB | Maximum encoded request body. |
-| `allowInsecure` | `false` | Allow non-loopback HTTP targets; HTTPS is otherwise required. |
-
-The attempt timeout and overall deadline are nested: the shorter remaining total deadline can abort an attempt before `timeoutMs`. HTTP 408, 429 and 5xx responses are retried; `Retry-After` delta-seconds and HTTP-date values are honored within the deadline. Other 4xx responses and redirects are terminal. Network errors and timeouts are ambiguous and may be retried; a receiver may already have acted. Every retry preserves CloudEvent and delivery identity but refreshes the signature timestamp.
-
-Dispatcher and receiver limits must be compatible: both default to 100 events and a 256 KiB body. `maxEventItems` and `maxEvents` may be raised to 1,000; `maxBodyBytes` may be raised to 16 MiB. Keep the receiver's body limit at least as large as the dispatcher's encoded batch size. The generic receiver's `bodyTimeoutMs` defaults to 15 seconds and is separately bounded to 60 seconds. A later accepted retry does not erase an earlier ambiguous attempt from per-target `attemptOutcomes`.
-
-| Outcome | Meaning |
+| Component | Supported range |
 | --- | --- |
-| `accepted` | All attempted deliveries received HTTP 2xx. This confirms transport acceptance only. |
-| `skipped` | No delivery was attempted, for example because there were no events or eligible targets. |
-| `partial` | Some target/batch deliveries were accepted and others were not. |
-| `rejected` | All attempted deliveries ended in terminal client rejection. |
-| `failed` | Delivery failed without acceptance or an unresolved ambiguous attempt. |
-| `unknown` | A receiver may have acted, but delivery could not be confirmed. |
+| Node.js | <code>^22.23.5 &vert;&vert; ^24.22.3 &vert;&vert; >=26.13.1</code> |
+| Payload producer | `>=3.94.1 <4` (optional peer) |
+| Next.js consumer | `>=16.4.5 <17` (optional peer) |
 
-Per-target results retain event references, delivery ID, attempt count and observed attempt outcomes. A 2xx does not prove consumer processing, cache regeneration or absence of duplicate effects.
-
-### Security and trust
-
-The HTTP signing secret must be a Standard Webhooks key in the form `whsec_` followed by base64-encoded key bytes. Generate a secret with `openssl rand -base64 32`, prefix it with `whsec_`, and configure the same secret on that target and its receiver. The signing key stays server-side; the request carries the HMAC signature, not the key. Keep secrets out of client bundles, events, URLs and logs. Use HTTPS in production. Loopback HTTP is allowed for development; `allowInsecure: true` permits configured non-loopback HTTP destinations. HTTP exposes event content and request metadata to the network, and a captured signed request may be replayed within the accepted timestamp window.
-
-The receiver verifies the exact raw body and Standard Webhooks timestamp/signature before parsing events. Timestamp tolerance limits old replays but does not prevent replay inside the accepted window or provide persistent replay detection. `allowedSources` checks the CloudEvents `source` after signature verification; it is not sender authentication. Anyone with the shared secret can sign an event claiming an allowed source. Use distinct secrets for separately trusted destinations.
-
-## Reliability boundaries
-
-Payload ordinary hooks run before database commit; its automatic delivery is best effort and can race with a consumer cache refill. When the application owns the outer transaction, it may use `deferCacheInvalidationUntilCommit(req)`, then flush after confirmed commit or discard after confirmed rollback. The helper does not detect transaction outcome or persist events. A delivery failure after commit does not undo the mutation; do not repeat the business write solely to retry delivery. See [Payload transaction timing](docs/payload.md#transaction-timing).
-
-The package does not promise exactly-once or durable delivery, global ordering, atomic execution across systems, universal cache invalidation, or external CDN/browser invalidation. Next.js and the deployment own multi-instance cache coordination. Custom dispatchers and generic consumer callbacks own their application-specific guarantees.
-
-## Compatibility and docs
-
-- Node.js `^22.23.5 || ^24.22.3 || >=26.13.1`.
-- Payload `>=3.94.1 <4` for the producer.
-- Next.js `>=16.4.5 <17` for the consumer.
-- Generic producers, dispatchers and HTTP consumers do not require Payload or Next.js.
-
-See [Payload integration](docs/payload.md), [Next.js integration](docs/next.md), [performance measurements](docs/performance.md), [migration guide](MIGRATING.md), and [security reporting policy](SECURITY.md).
+The framework-independent core, HTTP dispatcher and generic consumer require neither framework. See [performance measurements](docs/performance.md) and the [migration guide](MIGRATING.md).
