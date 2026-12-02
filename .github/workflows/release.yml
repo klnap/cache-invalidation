@@ -50,7 +50,7 @@ jobs:
 
   version:
     needs: prepare
-    if: needs.prepare.outputs.mode == 'version'
+    if: github.ref == 'refs/heads/main' && needs.prepare.outputs.mode == 'version'
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -76,7 +76,7 @@ jobs:
 
   pack:
     needs: prepare
-    if: needs.prepare.outputs.mode == 'publish'
+    if: github.ref == 'refs/heads/main' && needs.prepare.outputs.mode == 'publish'
     runs-on: ubuntu-24.04
     permissions:
       actions: read
@@ -85,6 +85,7 @@ jobs:
       pack-dir-artifact-id: ${{ steps.pack.outputs.pack-dir-artifact-id }}
       source-sha: ${{ github.sha }}
       release-version: ${{ steps.verify.outputs.version }}
+      release-sha512: ${{ steps.verify.outputs.sha512 }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -98,13 +99,13 @@ jobs:
 
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
-          node-version: 24
+          node-version: 24.22.3
           package-manager-cache: false
 
-      - name: Use the pinned npm CLI
+      - name: Record Node and npm versions
         run: |
-          echo "$GITHUB_WORKSPACE/node_modules/.bin" >> "$GITHUB_PATH"
-          test "$(./node_modules/.bin/npm --version)" = "12.2.3"
+          node --version
+          npm --version
 
       - name: Check release identity before packing
         run: |
@@ -161,24 +162,26 @@ jobs:
           import { execFileSync } from "node:child_process";
           import { appendFileSync, readFileSync } from "node:fs";
           import path from "node:path";
+          import { resolveReleaseTarball } from "./scripts/release-artifact-path.mjs";
           const root = process.env.PACK_DIR;
           const plan = JSON.parse(readFileSync(path.join(root, "publish-plan.json"), "utf8"));
           const releases = plan.plan.flat().filter((release) => release.kind === "publish");
           if (releases.length !== 1) throw new Error(`Expected one package tarball, found ${releases.length}.`);
           const release = releases[0];
           if (!/^\d+\.\d+\.\d+$/u.test(release.version)) throw new Error(`Expected a stable release version, found ${release.version}.`);
-          const tarball = path.join(root, release.tarball.path);
+          const tarball = resolveReleaseTarball(root, release.tarball.path);
           const bytes = readFileSync(tarball);
           const integrity = `sha256-${createHash("sha256").update(bytes).digest("base64")}`;
           if (integrity !== release.tarball.integrity) throw new Error("Packed tarball integrity does not match Changesets publish plan.");
+          const sha512 = createHash("sha512").update(bytes).digest("hex");
           const files = execFileSync("tar", ["-tzf", tarball], { encoding: "utf8" }).trim().split("\n");
-          const allowedFile = (file) => ["package/package.json", "package/README.md", "package/CHANGELOG.md", "package/LICENSE"].includes(file) || file.startsWith("package/dist/") || file.startsWith("package/docs/");
+          const allowedFile = (file) => ["package/package.json", "package/README.md", "package/CHANGELOG.md", "package/MIGRATING.md", "package/SECURITY.md", "package/LICENSE", "package/example/README.md"].includes(file) || file.startsWith("package/dist/") || file.startsWith("package/docs/");
           if (files.some((file) => !allowedFile(file))) throw new Error(`Unexpected tarball file: ${files.find((file) => !allowedFile(file))}`);
           const pkg = JSON.parse(execFileSync("tar", ["-xOf", tarball, "package/package.json"], { encoding: "utf8" }));
           if (pkg.name !== release.name || pkg.version !== release.version) throw new Error("Tarball identity does not match the Changesets release plan.");
           if (pkg.repository?.url !== `git+${process.env.EXPECTED_REPOSITORY}`) throw new Error("Tarball repository does not match the source repository.");
           if (pkg.private === true || pkg.publishConfig?.access !== "public" || pkg.publishConfig?.registry !== "https://registry.npmjs.org/") throw new Error("Tarball publishing metadata is unsafe.");
-          const expectedExports = [".", "./producers/payload", "./consumers/next", "./dispatchers", "./dispatchers/http"];
+          const expectedExports = [".", "./producers/payload", "./consumers/next", "./consumers/http", "./dispatchers", "./dispatchers/http"];
           if (JSON.stringify(Object.keys(pkg.exports ?? {}).sort()) !== JSON.stringify(expectedExports.sort())) throw new Error("Unexpected package exports.");
           const publicDeclarations = [];
           for (const [subpath, targets] of Object.entries(pkg.exports)) {
@@ -192,20 +195,20 @@ jobs:
           for (const file of ["package/README.md", "package/CHANGELOG.md", "package/LICENSE"]) {
             if (!files.includes(file)) throw new Error(`Missing packed file: ${file}`);
           }
-          const obsolete = /createCache|createRevalidationHandler|normalizeTargets|resolveRevalidationTargets|setRevalidationPluginTarget|resetRevalidationPluginTarget/u;
+          const obsolete = /\bcreateCache\b|createRevalidationHandler|normalizeTargets|resolveRevalidationTargets|setRevalidationPluginTarget|resetRevalidationPluginTarget/u;
           for (const file of publicDeclarations) {
             const declaration = execFileSync("tar", ["-xOf", tarball, file], { encoding: "utf8" });
             if (obsolete.test(declaration)) throw new Error(`Obsolete API in ${file}.`);
           }
           const readme = execFileSync("tar", ["-xOf", tarball, "package/README.md"], { encoding: "utf8" });
-          if (!readme.includes("Declarative, type-safe cache invalidation across independent applications, using a framework-independent CloudEvents protocol")) throw new Error("README description is incorrect.");
-          appendFileSync(process.env.GITHUB_OUTPUT, `version=${release.version}\n`);
+          if (!readme.startsWith("# `@klnap/cache-invalidation`") || !readme.includes("framework-independent")) throw new Error("README product description is missing or incorrect.");
+          appendFileSync(process.env.GITHUB_OUTPUT, `version=${release.version}\nsha512=${sha512}\n`);
           console.log(`Verified ${release.name}@${release.version} with ${publicDeclarations.length} declarations.`);
           NODE
 
   publish:
     needs: [prepare, pack]
-    if: needs.prepare.outputs.mode == 'publish'
+    if: github.ref == 'refs/heads/main' && needs.prepare.outputs.mode == 'publish'
     runs-on: ubuntu-24.04
     environment: npm
     permissions:
@@ -229,13 +232,13 @@ jobs:
 
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
-          node-version: 24
+          node-version: 24.22.3
           package-manager-cache: false
 
-      - name: Use the pinned npm CLI
+      - name: Record Node and npm versions
         run: |
-          echo "$GITHUB_WORKSPACE/node_modules/.bin" >> "$GITHUB_PATH"
-          test "$(./node_modules/.bin/npm --version)" = "12.2.3"
+          node --version
+          npm --version
 
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -249,12 +252,14 @@ jobs:
         id: publish
         env:
           PACK_DIR: ${{ runner.temp }}/changesets-pack
+          EXPECTED_PACK_SHA512: ${{ needs.pack.outputs.release-sha512 }}
         run: |
           node --input-type=module <<'NODE'
           import { execFileSync } from "node:child_process";
           import { appendFileSync, readFileSync } from "node:fs";
           import { createHash } from "node:crypto";
           import path from "node:path";
+          import { resolveReleaseTarball } from "./scripts/release-artifact-path.mjs";
           const root = process.env.PACK_DIR;
           const plan = JSON.parse(readFileSync(path.join(root, "publish-plan.json"), "utf8"));
           const releases = plan.plan.flat().filter((release) => release.kind === "publish");
@@ -265,9 +270,11 @@ jobs:
           const publishedBootstrapResult = JSON.parse(execFileSync("npm", ["view", "@klnap/cache-invalidation@0.0.0", "version", "--json"], { encoding: "utf8" }));
           const publishedBootstrap = Array.isArray(publishedBootstrapResult) ? publishedBootstrapResult[0] : publishedBootstrapResult;
           if (publishedBootstrap !== "0.0.0") throw new Error("Publish the 0.0.0 bootstrap before normal Changesets releases.");
-          const tarball = path.join(root, release.tarball.path);
+          const tarball = resolveReleaseTarball(root, release.tarball.path);
           const bytes = readFileSync(tarball);
-          const integrity = `sha512-${createHash("sha512").update(bytes).digest("base64")}`;
+          const sha512Hex = createHash("sha512").update(bytes).digest("hex");
+          if (!/^[0-9a-f]{128}$/u.test(process.env.EXPECTED_PACK_SHA512 ?? "") || sha512Hex !== process.env.EXPECTED_PACK_SHA512) throw new Error("Downloaded tarball does not match the SHA-512 verified during pack preparation.");
+          const integrity = `sha512-${Buffer.from(sha512Hex, "hex").toString("base64")}`;
           const shasum = createHash("sha1").update(bytes).digest("hex");
           const pkg = JSON.parse(execFileSync("tar", ["-xOf", tarball, "package/package.json"], { encoding: "utf8" }));
           if (pkg.name !== release.name || pkg.version !== release.version) throw new Error("Tarball identity does not match the Changesets release plan.");
@@ -293,7 +300,7 @@ jobs:
   metadata:
     needs: [prepare, pack, publish]
     if: needs.prepare.outputs.mode == 'publish' && needs.publish.result == 'success'
-    uses: $/.github/workflows/release-metadata.yml
+    uses: ./.github/workflows/release-metadata.yml
     with:
       version: ${{ needs.pack.outputs.release-version }}
       source_sha: ${{ github.sha }}

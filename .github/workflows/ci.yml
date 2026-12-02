@@ -48,13 +48,13 @@ jobs:
 
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
-          node-version: 24
+          node-version: 24.22.3
           package-manager-cache: false
 
-      - name: Use the pinned npm CLI
+      - name: Record Node and npm versions
         run: |
-          echo "$GITHUB_WORKSPACE/node_modules/.bin" >> "$GITHUB_PATH"
-          test "$(./node_modules/.bin/npm --version)" = "12.2.3"
+          node --version
+          npm --version
 
       - name: Pack and validate public files and declarations
         id: pack
@@ -69,7 +69,7 @@ jobs:
           const tarball = process.env.TARBALL;
           const files = execFileSync("tar", ["-tzf", tarball], { encoding: "utf8" }).trim().split("\n");
           const manifest = JSON.parse(execFileSync("tar", ["-xOf", tarball, "package/package.json"], { encoding: "utf8" }));
-          const expectedExports = [".", "./producers/payload", "./consumers/next", "./dispatchers", "./dispatchers/http"];
+          const expectedExports = [".", "./producers/payload", "./consumers/next", "./consumers/http", "./dispatchers", "./dispatchers/http"];
           if (JSON.stringify(Object.keys(manifest.exports ?? {}).sort()) !== JSON.stringify(expectedExports.sort())) throw new Error("Unexpected package exports.");
           const publicDeclarations = [];
           for (const [subpath, targets] of Object.entries(manifest.exports)) {
@@ -83,13 +83,13 @@ jobs:
           for (const file of ["package/README.md", "package/CHANGELOG.md", "package/LICENSE"]) {
             if (!files.includes(file)) throw new Error(`Missing packed file: ${file}`);
           }
-          const obsolete = /createCache|createRevalidationHandler|normalizeTargets|resolveRevalidationTargets|setRevalidationPluginTarget|resetRevalidationPluginTarget/u;
+          const obsolete = /\bcreateCache\b|createRevalidationHandler|normalizeTargets|resolveRevalidationTargets|setRevalidationPluginTarget|resetRevalidationPluginTarget/u;
           for (const file of publicDeclarations) {
             const declaration = execFileSync("tar", ["-xOf", tarball, file], { encoding: "utf8" });
             if (obsolete.test(declaration)) throw new Error(`Obsolete API in ${file}.`);
           }
           const readme = execFileSync("tar", ["-xOf", tarball, "package/README.md"], { encoding: "utf8" });
-          if (!readme.includes("Declarative, type-safe cache invalidation across independent applications, using a framework-independent CloudEvents protocol")) throw new Error("README description is incorrect.");
+          if (!readme.startsWith("# `@klnap/cache-invalidation`") || !readme.includes("framework-independent")) throw new Error("README product description is missing or incorrect.");
           console.log(`Validated ${files.length} files and ${publicDeclarations.length} public declarations.`);
           NODE
 

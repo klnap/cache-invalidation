@@ -2,6 +2,10 @@
 
 This package follows the local `npm-package-template` for CI and repository settings, with package-specific release automation. Changesets is the versioning source of truth. After a release PR is merged, the Release workflow builds and verifies the exact tarball, publishes it directly to npm through GitHub OIDC Trusted Publishing with provenance, verifies registry metadata, and creates a package-qualified Git tag and GitHub Release. The initial `0.0.0` bootstrap was staged once; routine releases use direct OIDC publication.
 
+## Published documentation
+
+`package.json#files` is the package documentation allowlist. It includes `README.md`, `MIGRATING.md`, `CHANGELOG.md`, `SECURITY.md`, `example/README.md`, and the focused guides in `docs/` (`payload.md`, `next.md`, `performance.md`), along with `dist/` and `LICENSE`. Keep this list aligned with the public documentation tree. `maintainer/` contains internal decisions/specifications and must remain excluded from npm. Retired documentation paths should not be re-added to the allowlist.
+
 ## Routine releases
 
 The package's initial staged bootstrap was `0.0.0`, followed by the first normal release, `0.1.0`. Subsequent releases follow semantic versioning through Changesets.
