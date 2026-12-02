@@ -1,7 +1,7 @@
 import Link from 'next/link'
+import { notFound } from 'next/navigation'
 import { Suspense } from 'react'
 import { getArticles } from '@/lib/content'
-import { notFound } from 'next/navigation'
 
 export default function ArticlesPage({ params }: { params: Promise<{ locale: string }> }) {
   return (

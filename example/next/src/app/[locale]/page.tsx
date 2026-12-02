@@ -1,7 +1,7 @@
 import Link from 'next/link'
+import { notFound } from 'next/navigation'
 import { Suspense } from 'react'
 import { getArticles, getHomepage } from '@/lib/content'
-import { notFound } from 'next/navigation'
 
 export default function Home({ params }: { params: Promise<{ locale: string }> }) {
   return (
@@ -20,8 +20,7 @@ export default function Home({ params }: { params: Promise<{ locale: string }> }
 async function HomeContent({ params }: { params: Promise<{ locale: string }> }) {
   const { locale } = await params
   if (locale !== 'en' && locale !== 'pl') notFound()
-  const data = await getArticles(locale)
-  const homepage = await getHomepage(locale)
+  const [data, homepage] = await Promise.all([getArticles(locale), getHomepage(locale)])
   return (
     <main>
       <p className='muted'>

@@ -1,6 +1,5 @@
-import { cacheInvalidationHandler } from '@klnap/cache-invalidation/consumers/next'
 import { cache } from '@/cache'
-import { setDiagnostic, withResolvedOperations } from '@/diagnostics'
+import { setDiagnostic } from '@/diagnostics'
 
 const logs: Array<{ at: string; level: string; message: string; entry: Record<string, unknown> }> =
   []
@@ -13,8 +12,7 @@ const record = (level: string) => (entry: Record<string, unknown>, message: stri
   )
 }
 
-const handler = cacheInvalidationHandler({
-  config: cache,
+const handler = cache.handler({
   secret: process.env.CACHE_INVALIDATION_SECRET!,
   allowedSources: ['https://cache-invalidation-playground.local/payload'],
   logger: {
@@ -26,35 +24,26 @@ const handler = cacheInvalidationHandler({
 })
 
 export async function POST(request: Request) {
-  const eventBody = (await request
-    .clone()
-    .json()
-    .catch(() => null)) as Record<string, unknown> | null
-  const { result: response, resolved } = await withResolvedOperations(() => handler(request))
-  const body = await response
-    .clone()
-    .json()
-    .catch(() => null)
-  const event = (Array.isArray(eventBody) ? eventBody[0] : eventBody) as Record<
-    string,
-    unknown
-  > | null
-  const data = event?.data as Record<string, unknown> | undefined
-  const resource = data
-    ? { before: data.before, after: data.after, affected: data.affected }
-    : undefined
-  setDiagnostic({
-    receivedAt: new Date().toISOString(),
-    event: {
-      id: event?.id as string | undefined,
-      type: event?.type as string | undefined,
-      source: event?.source as string | undefined,
-      operation: data?.operation as string | undefined,
-      resource,
-    },
-    resolved,
-    response: { status: response.status, body },
-    logs: [...logs],
-  })
+  let response: Response
+  try {
+    response = await handler(request)
+  } catch {
+    response = new Response('Internal server error', { status: 500 })
+  }
+
+  if (process.env.NODE_ENV === 'development') {
+    let responseBody: unknown
+    try {
+      responseBody = await response.clone().json()
+    } catch {
+      responseBody = undefined
+    }
+    setDiagnostic({
+      receivedAt: new Date().toISOString(),
+      response: { status: response.status, body: responseBody },
+      logs: [...logs],
+    })
+  }
+
   return response
 }

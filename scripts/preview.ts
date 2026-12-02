@@ -32,22 +32,26 @@ const checkPort = (port: number) =>
     )
   })
 
-run(root, ['run', 'scripts/dev.ts', 'db-up'])
+if (!process.env.DATABASE_URL) run(root, ['run', 'scripts/dev.ts', 'db-up'])
+else console.log('[cache-invalidation] using the caller-provided DATABASE_URL')
 const payloadPort = process.env.PREVIEW_PAYLOAD_PORT ?? '3110'
 const nextPort = process.env.PREVIEW_NEXT_PORT ?? '3210'
+const payloadDistDir = process.env.PREVIEW_PAYLOAD_DIST_DIR ?? '.next-production'
+const nextDistDir = process.env.PREVIEW_NEXT_DIST_DIR ?? '.next-production'
 await checkPort(Number(payloadPort))
 await checkPort(Number(nextPort))
 run(root, ['run', 'build'])
 const payloadEnv = {
   PORT: payloadPort,
-  NEXT_DIST_DIR: '.next-production',
-  NEXT_PUBLIC_SERVER_URL: `http://localhost:${payloadPort}`,
-  CACHE_INVALIDATION_URL: `http://localhost:${nextPort}/api/invalidate`,
+  NEXT_DIST_DIR: payloadDistDir,
+  NEXT_PUBLIC_SERVER_URL: `http://127.0.0.1:${payloadPort}`,
+  CACHE_INVALIDATION_URL: `http://127.0.0.1:${nextPort}/api/invalidate`,
+  CACHE_INVALIDATION_ALLOW_INSECURE: 'true',
 }
 const nextEnv = {
   PORT: nextPort,
-  NEXT_DIST_DIR: '.next-production',
-  PAYLOAD_URL: `http://localhost:${payloadPort}`,
+  NEXT_DIST_DIR: nextDistDir,
+  PAYLOAD_URL: `http://127.0.0.1:${payloadPort}`,
 }
 console.log('[cache-invalidation] building the Payload producer (production mode)')
 run(payloadDir, ['run', 'build'], payloadEnv)

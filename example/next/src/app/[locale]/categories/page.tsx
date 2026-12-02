@@ -1,7 +1,7 @@
 import Link from 'next/link'
+import { notFound } from 'next/navigation'
 import { Suspense } from 'react'
 import { getCategories } from '@/lib/content'
-import { notFound } from 'next/navigation'
 
 export default function CategoriesPage({ params }: { params: Promise<{ locale: string }> }) {
   return (

@@ -50,13 +50,13 @@ It creates an editor (`editor@example.local`), two categories, an author, two pu
 4. Unpublish or delete an article and verify its detail route returns not found while the listing updates.
 5. Change a category, author, media item, localized field, or homepage global to inspect relationship, locale, and global rules.
 
-The diagnostics page shows the last event's before/after snapshots, expected article tags and paths, actual handler response, and safe handler log metadata. It stores data only in process memory and never exposes the webhook secret. Development caching is useful for iteration, but production cache behavior should be checked with the focused preview command:
+The diagnostics page is available only in development. It shows the last handler response and sanitized log metadata; it does not clone or retain the incoming event body. Diagnostics are stored only in process memory and never expose the webhook secret. Development caching is useful for iteration, but production cache behavior should be checked with the focused preview command:
 
 ```sh
 bun run preview:production
 ```
 
-This builds both apps into separate `.next-production` directories and starts them at `http://localhost:3110` and `http://localhost:3210`. Override the preview ports with `PREVIEW_PAYLOAD_PORT` and `PREVIEW_NEXT_PORT`. Press Ctrl-C to stop both servers.
+This builds both apps into separate `.next-production` directories and starts them at `http://localhost:3110` and `http://localhost:3210`. Override the preview ports with `PREVIEW_PAYLOAD_PORT` and `PREVIEW_NEXT_PORT`. The diagnostics route is intentionally unavailable in production. Press Ctrl-C to stop both servers.
 
 ## Database and shutdown
 

@@ -1,26 +1,16 @@
 import 'server-only'
-import { resourceChangeV1DataSchema } from '@klnap/cache-invalidation'
+import { type ResourceChangeV1, resourceChangeV1DataSchema } from '@klnap/cache-invalidation'
 import { defineCache } from '@klnap/cache-invalidation/consumers/next'
-import { recordResolvedOperations } from '@/diagnostics'
 
-type Snapshot = Record<string, unknown> | null
-type Change = {
-  operation?: string
-  before?: Snapshot
-  after?: Snapshot
-  affected?: Array<{ type?: string; data?: Snapshot }>
-}
-const snapshots = (data: Change) =>
-  [data.before, data.after].filter((value): value is Record<string, unknown> => Boolean(value))
-const value = (input: unknown) => (input === undefined || input === null ? '' : String(input))
-const articleRoutes = (data: Change) =>
-  snapshots(data).flatMap((item) =>
-    item.slug && item.locale ? [`/${value(item.locale)}/articles/${value(item.slug)}`] : [],
-  )
-const articleRouteTags = (data: Change) =>
-  snapshots(data).flatMap((item) =>
-    item.slug && item.locale ? [`article-route:${value(item.locale)}:${value(item.slug)}`] : [],
-  )
+type Snapshot = NonNullable<ResourceChangeV1['before']>
+const snapshots = (data: ResourceChangeV1): Snapshot[] =>
+  [data.before, data.after].filter((snapshot): snapshot is Snapshot => snapshot !== null)
+const parameter = (input: unknown): string | undefined =>
+  typeof input === 'string' && input.length > 0
+    ? input
+    : typeof input === 'number' && Number.isFinite(input)
+      ? String(input)
+      : undefined
 
 export const cache = defineCache({
   config: { tags: { profile: { expire: 0 } } },
@@ -54,86 +44,91 @@ export const cache = defineCache({
   },
   rules: ({ tags, paths, on }) => ({
     'payload.collection.articles': on('payload.collection.articles', ({ data }) => {
-      const change = data as Change
-      const related = snapshots(change).flatMap((item) =>
+      const currentAndPrevious = snapshots(data)
+      const related = currentAndPrevious.flatMap((item) =>
         Array.isArray(item.categories) ? item.categories : [],
       )
-      const affected = (change.affected ?? []).flatMap((item) =>
-        item.type === 'payload.collection.articles' && item.data ? [item.data] : [],
+      const affectedArticles = (data.affected ?? []).flatMap((item) =>
+        item.type === 'payload.collection.articles' ? [item.data] : [],
       )
-      const relatedSnapshots = [...snapshots(change), ...affected]
+      const relatedSnapshots = [...currentAndPrevious, ...affectedArticles]
+      const locale = parameter(data.after?.locale ?? data.before?.locale) ?? 'en'
       const operations = {
         tags: [
-          tags.articles.list({
-            locale: value(snapshots(change)[0]?.locale ?? snapshots(change)[1]?.locale ?? 'en'),
+          tags.articles.list({ locale }),
+          ...relatedSnapshots.flatMap((item) => {
+            const id = parameter(item.id)
+            return id ? [tags.articles.detail({ id })] : []
           }),
-          ...relatedSnapshots.flatMap((item) =>
-            item.id ? [tags.articles.detail({ id: value(item.id) })] : [],
-          ),
-          ...articleRouteTags(change),
-          ...related.flatMap((id) => [tags.categories.detail({ id: value(id) })]),
-        ],
-        paths: [
-          ...articleRoutes(change),
-          paths.articles.list({
-            locale: value(snapshots(change)[0]?.locale ?? snapshots(change)[1]?.locale ?? 'en'),
+          ...currentAndPrevious.flatMap((item) => {
+            const itemLocale = parameter(item.locale)
+            const slug = parameter(item.slug)
+            return itemLocale && slug ? [tags.articles.route({ locale: itemLocale, slug })] : []
+          }),
+          ...related.flatMap((id) => {
+            const categoryId = parameter(id)
+            return categoryId ? [tags.categories.detail({ id: categoryId })] : []
           }),
         ],
+        paths: currentAndPrevious
+          .flatMap((item) => {
+            const itemLocale = parameter(item.locale)
+            const slug = parameter(item.slug)
+            return itemLocale && slug ? [paths.articles.detail({ locale: itemLocale, slug })] : []
+          })
+          .concat(paths.articles.list({ locale })),
       }
-      recordResolvedOperations(operations)
       return operations
     }),
     'payload.collection.categories': on('payload.collection.categories', ({ data }) => {
-      const change = data as Change
+      const currentAndPrevious = snapshots(data)
+      const locale = parameter(data.after?.locale ?? data.before?.locale) ?? 'en'
       const operations = {
         tags: [
-          tags.categories.list({
-            locale: value(snapshots(change)[0]?.locale ?? snapshots(change)[1]?.locale ?? 'en'),
+          tags.categories.list({ locale }),
+          ...currentAndPrevious.flatMap((item) => {
+            const id = parameter(item.id)
+            return id ? [tags.categories.detail({ id })] : []
           }),
-          ...snapshots(change).flatMap((item) =>
-            item.id ? [tags.categories.detail({ id: value(item.id) })] : [],
-          ),
-          ...snapshots(change).flatMap((item) =>
-            item.slug && item.locale
-              ? [tags.categories.route({ locale: value(item.locale), slug: value(item.slug) })]
-              : [],
-          ),
+          ...currentAndPrevious.flatMap((item) => {
+            const itemLocale = parameter(item.locale)
+            const slug = parameter(item.slug)
+            return itemLocale && slug ? [tags.categories.route({ locale: itemLocale, slug })] : []
+          }),
         ],
-        paths: snapshots(change).flatMap((item) =>
-          item.slug && item.locale
-            ? [paths.categories.detail({ locale: value(item.locale), slug: value(item.slug) })]
-            : [paths.categories.list({ locale: 'en' })],
-        ),
+        paths: currentAndPrevious.flatMap((item) => {
+          const itemLocale = parameter(item.locale)
+          const slug = parameter(item.slug)
+          return itemLocale && slug ? [paths.categories.detail({ locale: itemLocale, slug })] : []
+        }),
       }
-      recordResolvedOperations(operations)
       return operations
     }),
     'payload.collection.authors': on('payload.collection.authors', ({ data }) => {
       const operations = {
-        tags: snapshots(data as Change).flatMap((item) =>
-          item.id ? [tags.authors.detail({ id: value(item.id) })] : [],
-        ),
+        tags: snapshots(data).flatMap((item) => {
+          const id = parameter(item.id)
+          return id ? [tags.authors.detail({ id })] : []
+        }),
         paths: [],
       }
-      recordResolvedOperations(operations)
       return operations
     }),
     'payload.collection.media': on('payload.collection.media', ({ data }) => {
-      const dependents = (data as Change).affected ?? []
-      const articles = dependents
-        .filter((item) => item.type === 'payload.collection.articles' && item.data)
-        .map((item) => item.data!)
+      const articles = (data.affected ?? []).flatMap((item) =>
+        item.type === 'payload.collection.articles' ? [item.data] : [],
+      )
       const operations = {
-        tags: articles.flatMap((item) =>
-          item.id ? [tags.articles.detail({ id: value(item.id) })] : [],
-        ),
-        paths: articles.flatMap((item) =>
-          item.slug && item.locale
-            ? [paths.articles.detail({ locale: value(item.locale), slug: value(item.slug) })]
-            : [],
-        ),
+        tags: articles.flatMap((item) => {
+          const id = parameter(item.id)
+          return id ? [tags.articles.detail({ id })] : []
+        }),
+        paths: articles.flatMap((item) => {
+          const itemLocale = parameter(item.locale)
+          const slug = parameter(item.slug)
+          return itemLocale && slug ? [paths.articles.detail({ locale: itemLocale, slug })] : []
+        }),
       }
-      recordResolvedOperations(operations)
       return operations
     }),
     'payload.global.homepage': on('payload.global.homepage', () => {
@@ -141,13 +136,10 @@ export const cache = defineCache({
         tags: [tags.homepage({ locale: 'en' }), tags.homepage({ locale: 'pl' })],
         paths: [paths.home({ locale: 'en' }), paths.home({ locale: 'pl' })],
       }
-      recordResolvedOperations(operations)
       return operations
     }),
     'payload.global.site-settings': on('payload.global.site-settings', () => {
-      const operations = { tags: [tags.settings()], paths: [] }
-      recordResolvedOperations(operations)
-      return operations
+      return { tags: [tags.settings()], paths: [] }
     }),
   }),
 })

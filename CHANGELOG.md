@@ -1,24 +1,37 @@
 # Changelog
 
-## Package history
+## Unreleased
 
-Entries through `0.5.7` below describe releases of the previous package, `@klnap/revalidation`.
-The renamed `@klnap/cache-invalidation` package starts a separate version lifecycle at `0.0.0`.
-Its first normal feature release was `0.1.0`; subsequent releases use Changesets.
+### Breaking Changes
 
-## 0.2.0
+- Payload producer configuration now accepts a `Dispatcher` instance; compose HTTP delivery with `http()` instead of inline target configuration. Automatic default/fallback dispatcher selection has been removed.
+- Next.js Route Handlers are created with `cache.handler({ secret })`; the standalone `cacheInvalidationHandler({ config, secret })` export has been removed.
+- HTTP dispatch outcomes report intentional no-delivery as `skipped`, and target results include event references and observed attempt outcomes.
+- Removed the Payload Orderable-specific hook integration and document-order neighbor invalidation, including the `orderField` option. Documents with ordering fields continue through ordinary mutation invalidation when opted in; there is no replacement ordering API.
+
+### Additions
+
+- Added framework-independent `createCacheInvalidationProducer()` and generic `createWebhookHandler()` APIs.
+
+## Published `@klnap/cache-invalidation` releases
+
+The renamed package has an independent version history. The npm registry records `0.0.0-stage`, `0.0.0`, `0.1.0` and `0.2.0`; the first normal release was `0.1.0`. The changes under `Unreleased` above are not part of the published `0.2.0` release.
+
+## 0.2.0 — published 2026-11-29
 
 ### Minor Changes
 
 - c09a50c: Harden Payload public-state snapshots and delivery behavior, improve cache operation planning, and make CloudEvents `dataschema` optional and application-owned.
 
-## 0.1.0
+## 0.1.0 — published 2026-11-29
 
 ### Minor Changes
 
 - e010767: Start the renamed package's first normal feature release after the initial 0.0.0 staged package is approved.
 
 ## Historical `@klnap/revalidation` releases
+
+Versions in this section belong to the former package name and are not releases of `@klnap/cache-invalidation`.
 
 ## 0.5.7
 
@@ -85,8 +98,6 @@ Its first normal feature release was `0.1.0`; subsequent releases use Changesets
   inference, and refresh the Next.js and Payload examples. This intentionally breaks the pre-1.0
   consumer and HTTP dispatcher APIs.
 
-## [Unreleased]
-
 ## [0.2.2] - 2026-11-24
 
 ### Added
@@ -146,6 +157,6 @@ Its first normal feature release was `0.1.0`; subsequent releases use Changesets
 First public release.
 
 - Core pipeline (`@klnap/revalidation`) with framework-independent types, errors, and dispatcher contract.
-- Payload producer (`@klnap/revalidation/producers/payload`): the `revalidation()` plugin emits events from `afterChange` and `afterDelete` hooks on collections and globals that set `custom.revalidation`. Handles locales, drafts, publish-all, orderable neighbors, and excluded fields. Media-dependent revalidation finds the documents that reference a changed or deleted media file from the Payload config and revalidates them.
+- Payload producer (`@klnap/revalidation/producers/payload`): the `revalidation()` plugin emits events from `afterChange` and `afterDelete` hooks on collections and globals that set `custom.revalidation`. Handles locales, drafts, publish-all, configured order fields, and excluded fields. Media-dependent revalidation finds the documents that reference a changed or deleted media file from the Payload config and revalidates them.
 - HTTP dispatcher (`@klnap/revalidation/dispatchers/http`) with bearer secret, retries, deadline, and bounded concurrency.
 - Next.js consumer (`@klnap/revalidation/consumers/next`): `defineRevalidation`, `createCache`, and a `POST` route handler that expires or revalidates cache tags and paths.

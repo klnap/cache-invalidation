@@ -12,9 +12,11 @@
   },
   "dependencies": {
     "@klnap/cache-invalidation": "link:../..",
+    "@floating-ui/react": "0.27.20",
     "@payloadcms/db-postgres": "3.94.1",
     "@payloadcms/next": "3.94.1",
     "@payloadcms/richtext-lexical": "3.94.1",
+    "clsx": "2.1.1",
     "sharp": "0.34.5"
   }
 }

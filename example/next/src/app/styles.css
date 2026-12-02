@@ -31,6 +31,13 @@ a {
 main {
   padding-top: 1.5rem;
 }
+.article-hero {
+  display: block;
+  width: 100%;
+  height: auto;
+  max-height: 28rem;
+  object-fit: cover;
+}
 article,
 .panel {
   background: white;

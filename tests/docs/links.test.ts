@@ -34,9 +34,11 @@ const linksIn = (file: string): string[] =>
 
 const files = [
   join(root, 'README.md'),
+  join(root, 'MIGRATING.md'),
   join(root, 'CHANGELOG.md'),
   join(root, 'CONTRIBUTING.md'),
   join(root, 'SECURITY.md'),
+  join(root, 'example/README.md'),
   ...markdownFiles(join(root, 'docs')),
 ]
 

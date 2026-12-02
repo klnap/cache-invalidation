@@ -1,8 +1,10 @@
-import { getDiagnostic } from '@/diagnostics'
+import { notFound } from 'next/navigation'
 import { connection } from 'next/server'
 import { Suspense } from 'react'
+import { getDiagnostic } from '@/diagnostics'
 
 export default function DiagnosticsPage() {
+  if (process.env.NODE_ENV !== 'development') notFound()
   return (
     <Suspense
       fallback={
@@ -31,16 +33,9 @@ async function DiagnosticsContent() {
           <section className='panel'>
             <strong>Last received:</strong> {diagnostic.receivedAt}
             <br />
-            <strong>Event:</strong> {diagnostic.event.type} ·{' '}
-            {diagnostic.event.operation ?? 'change'}
-            <br />
             <strong>Response:</strong> HTTP {diagnostic.response.status}
           </section>
-          <h2>Resource snapshots</h2>
-          <pre>{JSON.stringify(diagnostic.event.resource, null, 2)}</pre>
-          <h2>Resolved operations passed by the configured rule</h2>
-          <pre>{JSON.stringify(diagnostic.resolved, null, 2)}</pre>
-          <h2>Actual handler result and logs</h2>
+          <h2>Handler result and sanitized logs</h2>
           <pre>
             {JSON.stringify({ response: diagnostic.response.body, logs: diagnostic.logs }, null, 2)}
           </pre>

@@ -1,6 +1,6 @@
 import { notFound } from 'next/navigation'
 import { Suspense } from 'react'
-import { getCategory, getArticles } from '@/lib/content'
+import { getArticles, getCategory } from '@/lib/content'
 
 export default function CategoryPage({
   params,
@@ -23,9 +23,8 @@ export default function CategoryPage({
 async function CategoryContent({ params }: { params: Promise<{ locale: string; slug: string }> }) {
   const { locale, slug } = await params
   if (locale !== 'en' && locale !== 'pl') notFound()
-  const category = await getCategory(locale, slug)
+  const [category, listing] = await Promise.all([getCategory(locale, slug), getArticles(locale)])
   if (!category) notFound()
-  const listing = await getArticles(locale)
   const articles = listing.items.filter((item) =>
     item.categories?.some((candidate) => candidate.id === category.id),
   )
