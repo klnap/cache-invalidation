@@ -6,4 +6,9 @@ coverage/
 *.tsbuildinfo
 *.tgz
 .env*
+!**/.env.example
+.next*/
+uploads/
+data/
+.cache-invalidation-dev-build-*/
 .DS_Store

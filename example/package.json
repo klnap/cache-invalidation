@@ -1,0 +1,15 @@
+{
+  "name": "cache-invalidation-example",
+  "private": true,
+  "workspaces": [
+    "next",
+    "payload"
+  ],
+  "scripts": {
+    "dev": "bun run ../scripts/dev.ts",
+    "db:up": "bun run ../scripts/dev.ts db-up",
+    "db:down": "bun run ../scripts/dev.ts db-down",
+    "seed": "bun run --cwd payload seed",
+    "preview:production": "bun run ../scripts/preview.ts"
+  }
+}

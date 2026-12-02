@@ -7,7 +7,7 @@ import type {
 } from 'payload'
 import type { PayloadCacheInvalidationOptions } from '../revalidation-custom.js'
 
-import { listLocales, toTypedLocale } from './locale.js'
+import { isDraftSave, listLocales, toTypedLocale } from './locale.js'
 import { draftVersionsEnabled } from './skip-rules.js'
 import { hasLocalizedDraftStatus, isLocalePublished } from './locale-published.js'
 import { revalidationLogError } from './log.js'
@@ -85,7 +85,8 @@ const anonymousRequest = (req: PayloadRequest): PayloadRequest => {
 
 const fallbackLocaleFor = (req: PayloadRequest): TypedLocale | false => {
   const localization = req.payload.config.localization
-  return localization && localization.fallback ? toTypedLocale(localization.defaultLocale) : false
+  if (localization === false || !localization.fallback) return false
+  return toTypedLocale(localization.defaultLocale)
 }
 
 /** Reads a public collection representation, bypassing the caller's authenticated identity. */
@@ -199,7 +200,11 @@ export const clearPublicBefore = (
 
 export const createCaptureCollectionPublicBeforeChange =
   (): CollectionBeforeChangeHook => async (args) => {
-    if (args.operation === 'update' && args.originalDoc?.id !== undefined) {
+    if (
+      args.operation === 'update' &&
+      args.originalDoc?.id !== undefined &&
+      !isDraftSave(args.req)
+    ) {
       try {
         await readLocalesBeforeWrite({
           ...args,
@@ -236,6 +241,7 @@ export const createCaptureCollectionPublicBeforeDelete =
   }
 
 export const createCaptureGlobalPublicBeforeChange = (): GlobalBeforeChangeHook => async (args) => {
+  if (isDraftSave(args.req)) return args.data
   try {
     await readLocalesBeforeWrite({
       ...args,

@@ -1,0 +1,14 @@
+{
+  "name": "cache-invalidation-next-example",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "next dev --turbopack",
+    "build": "next build",
+    "start": "next start"
+  },
+  "dependencies": {
+    "@klnap/cache-invalidation": "link:../..",
+    "server-only": "0.0.1"
+  }
+}

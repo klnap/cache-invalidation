@@ -53,6 +53,7 @@ jobs:
           persist-credentials: false
 
       - name: Verify published npm package and source commit
+        id: verify-published
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_VERSION: ${{ inputs.version }}
@@ -62,7 +63,7 @@ jobs:
         run: |
           node --input-type=module <<'NODE'
           import { execFileSync } from 'node:child_process'
-          import { readFileSync } from 'node:fs'
+          import { appendFileSync, readFileSync } from 'node:fs'
           const pkg = JSON.parse(readFileSync('package.json', 'utf8'))
           const version = process.env.RELEASE_VERSION
           const sourceSha = process.env.RELEASE_SOURCE_SHA
@@ -95,16 +96,21 @@ jobs:
           if (process.env.RELEASE_EXPECTED_INTEGRITY && release.dist.integrity !== process.env.RELEASE_EXPECTED_INTEGRITY) throw new Error('The npm tarball integrity does not match the published artifact.')
           if (process.env.RELEASE_EXPECTED_SHASUM && release.dist.shasum !== process.env.RELEASE_EXPECTED_SHASUM) throw new Error('The npm tarball SHA-1 does not match the published artifact.')
           if (release.gitHead && release.gitHead !== sourceSha) throw new Error(`The npm gitHead ${release.gitHead} does not match the artifact source commit.`)
+          appendFileSync(process.env.GITHUB_OUTPUT, `integrity=${release.dist.integrity}\n`)
           NODE
 
       - name: Verify npm registry signatures and provenance
         env:
           RELEASE_VERSION: ${{ inputs.version }}
+          RELEASE_SOURCE_SHA: ${{ inputs.source_sha }}
+          RELEASE_EXPECTED_INTEGRITY: ${{ steps.verify-published.outputs.integrity }}
+          NPM_SIGNATURE_REPORT: ${{ runner.temp }}/npm-signatures.json
         run: | # zizmor: ignore[adhoc-packages] install the exact published artifact to verify its registry signatures and provenance
           install_dir="$RUNNER_TEMP/npm-provenance-check"
           mkdir -p "$install_dir"
           npm install --prefix "$install_dir" --ignore-scripts --no-audit --no-fund "@klnap/cache-invalidation@$RELEASE_VERSION"
-          npm audit signatures --prefix "$install_dir"
+          npm audit signatures --prefix "$install_dir" --json --include-attestations > "$NPM_SIGNATURE_REPORT"
+          node scripts/verify-npm-provenance.mjs
 
       - name: Create or verify release tag after registry and provenance checks
         env:

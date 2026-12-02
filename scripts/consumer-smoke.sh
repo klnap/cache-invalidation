@@ -14,6 +14,7 @@ fi
 next_version="${NEXT_VERSION:-$(node -e 'console.log(require(process.argv[1]).devDependencies.next)' "$repo_root/package.json")}"
 payload_version="$(node -e 'console.log(require(process.argv[1]).devDependencies.payload)' "$repo_root/package.json")"
 sqlite_version="$(node -e "console.log(require(process.argv[1]).devDependencies['@payloadcms/db-sqlite'])" "$repo_root/package.json")"
+valibot_version="$(node -e "console.log(require(process.argv[1]).devDependencies.valibot)" "$repo_root/package.json")"
 work="$(mktemp -d)"
 next_pid=''
 export NODE_ENV=test
@@ -37,13 +38,74 @@ cat > minimal-smoke.mjs <<'JS'
 import assert from 'node:assert/strict'
 import * as core from '@klnap/cache-invalidation'
 import { http } from '@klnap/cache-invalidation/dispatchers/http'
+import { createWebhookHandler } from '@klnap/cache-invalidation/consumers/http'
+import { createCacheInvalidationProducer } from '@klnap/cache-invalidation'
+import { createServer } from 'node:http'
+import { Readable } from 'node:stream'
 
 assert.equal(typeof core, 'object')
 assert.equal(typeof http, 'function')
 assert.equal(typeof core.resourceChangeV1DataSchema['~standard'].validate, 'function')
 assert.equal(await import('next/cache.js').then(() => true, () => false), false)
 assert.equal(await import('payload').then(() => true, () => false), false)
-console.log('optional peer isolation OK')
+const secret = `whsec_${Buffer.from('installed-generic-consumer').toString('base64')}`
+let observed = 0
+const handler = createWebhookHandler({ secret, onEvents: (events) => { observed += events.length } })
+const server = createServer(
+  { headersTimeout: 10_000, requestTimeout: 20_000, maxHeaderSize: 16 * 1024 },
+  (incoming, outgoing) => {
+    const respond = (status, headers = {}) => {
+      if (outgoing.destroyed) return
+      if (outgoing.headersSent) return outgoing.destroy()
+      outgoing.writeHead(status, headers).end()
+    }
+    outgoing.once('error', () => incoming.destroy())
+    void (async () => {
+      const url = new URL(incoming.url ?? '/', 'http://127.0.0.1')
+      if (url.pathname !== '/events') return respond(404)
+      if (incoming.method !== 'POST') return respond(405, { Allow: 'POST' })
+
+    const headers = new Headers()
+    for (const [name, value] of Object.entries(incoming.headers)) {
+      if (value !== undefined) headers.set(name, Array.isArray(value) ? value.join(', ') : value)
+    }
+
+      let response
+      try {
+        response = await handler(new Request(url, {
+      method: incoming.method,
+      headers,
+          body: Readable.toWeb(incoming),
+          duplex: 'half',
+        }))
+      } catch {
+        return respond(500)
+      }
+
+      if (outgoing.destroyed) return
+      outgoing.writeHead(response.status, Object.fromEntries(response.headers.entries()))
+      if (!response.body) return outgoing.end()
+      const body = Readable.fromWeb(response.body)
+      outgoing.once('close', () => body.destroy())
+      body.once('error', () => outgoing.destroy())
+      body.pipe(outgoing)
+    })().catch(() => respond(500))
+    incoming.once('error', () => outgoing.destroy())
+  },
+)
+await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
+const address = server.address()
+const producer = createCacheInvalidationProducer({
+  source: 'https://catalog.example.com',
+  dispatcher: http({ allowInsecure: true, retries: 0, targets: {
+    generic: { url: `http://127.0.0.1:${address.port}/events`, secret },
+  } }),
+})
+const outcome = await producer.emit({ type: 'catalog.product.updated', data: { productId: '42' } })
+assert.equal(outcome.status, 'accepted')
+assert.equal(observed, 1)
+await new Promise((resolve, reject) => server.close((error) => error ? reject(error) : resolve()))
+console.log('optional peer isolation and installed generic HTTP flow OK')
 JS
 node minimal-smoke.mjs
 cat > consumer.mts <<'TS'
@@ -86,7 +148,10 @@ JSON
 npm install --no-audit --no-fund "$tarball" "payload@$payload_version" >/dev/null
 cat > payload-only.mts <<'TS'
 import type { Dispatcher } from '@klnap/cache-invalidation'
-import { cacheInvalidation } from '@klnap/cache-invalidation/producers/payload'
+import {
+  cacheInvalidation,
+  deferCacheInvalidationUntilCommit,
+} from '@klnap/cache-invalidation/producers/payload'
 import { http } from '@klnap/cache-invalidation/dispatchers/http'
 import type { Plugin } from 'payload'
 
@@ -94,11 +159,16 @@ const dispatcher: Dispatcher = http({
   targets: { website: { url: 'https://example.test/revalidate', secret: 'whsec_c2VjcmV0' } },
 })
 const plugin: Plugin = cacheInvalidation({ source: 'https://cms.example/events', dispatcher })
+const pending = deferCacheInvalidationUntilCommit({})
+pending.discard()
 void plugin
 TS
 cat > payload-only.mjs <<'JS'
 import assert from 'node:assert/strict'
-import { cacheInvalidation } from '@klnap/cache-invalidation/producers/payload'
+import {
+  cacheInvalidation,
+  deferCacheInvalidationUntilCommit,
+} from '@klnap/cache-invalidation/producers/payload'
 import { http } from '@klnap/cache-invalidation/dispatchers/http'
 
 const plugin = cacheInvalidation({
@@ -108,6 +178,7 @@ const plugin = cacheInvalidation({
   }),
 })
 assert.equal(typeof plugin, 'function')
+assert.equal((await deferCacheInvalidationUntilCommit({}).flush()).status, 'accepted')
 assert.equal(await import('next/cache.js').then(() => true, () => false), false)
 console.log('Payload-only isolation OK')
 JS
@@ -135,29 +206,32 @@ JSON
 npm install --no-audit --no-fund \
   "$tarball" "next@$next_version" react@19.3.1 react-dom@19.3.1 >/dev/null
 cat > next-only.mts <<'TS'
-import { defineCache, cacheInvalidationHandler, type CacheProfile } from '@klnap/cache-invalidation/consumers/next'
+import { defineCache, type CacheProfile } from '@klnap/cache-invalidation/consumers/next'
 import type { NextConfig } from 'next'
 
 const cacheProfile: CacheProfile = { expire: 0 }
-const nextConfig: NextConfig = { cacheComponents: true }
+const nextConfig: NextConfig = {
+  cacheComponents: true,
+  partialPrefetching: true,
+}
 const cache = defineCache({
   tags: { pages: 'pages' },
   rules: ({ tags }) => ({ 'payload.collection.pages': [tags.pages] }),
 })
-const handler = cacheInvalidationHandler({ config: cache, secret: 'whsec_c2VjcmV0' })
+const handler = cache.handler({ secret: 'whsec_c2VjcmV0' })
 void cacheProfile
 void nextConfig
 void handler
 TS
 cat > next-only.mjs <<'JS'
 import assert from 'node:assert/strict'
-import { defineCache, cacheInvalidationHandler } from '@klnap/cache-invalidation/consumers/next'
+import { defineCache } from '@klnap/cache-invalidation/consumers/next'
 
 const cache = defineCache({
   tags: { pages: 'pages' },
   rules: ({ tags }) => ({ 'payload.collection.pages': [tags.pages] }),
 })
-const handler = cacheInvalidationHandler({ config: cache, secret: 'whsec_c2VjcmV0' })
+const handler = cache.handler({ secret: 'whsec_c2VjcmV0' })
 assert.equal(typeof handler, 'function')
 assert.equal(await import('payload').then(() => true, () => false), false)
 console.log('Next-only isolation OK')
@@ -183,7 +257,7 @@ cat > package.json <<'JSON'
 { "name": "consumer-smoke", "private": true, "type": "module" }
 JSON
 npm install --no-audit --no-fund \
-  "$tarball" "payload@$payload_version" "@payloadcms/db-sqlite@$sqlite_version" "next@$next_version" \
+  "$tarball" "payload@$payload_version" "@payloadcms/db-sqlite@$sqlite_version" "next@$next_version" "valibot@$valibot_version" \
   react@19.3.1 react-dom@19.3.1 graphql@16.15.0 >/dev/null
 cp "$repo_root/tests/fixtures/consumer/consumer.mts" "$work/consumer.mts"
 cp "$repo_root/tests/fixtures/consumer/runtime.mjs" "$work/runtime.mjs"
@@ -205,7 +279,7 @@ JSON
 node "$work/runtime.mjs"
 cat > smoke.mjs <<'JS'
 import assert from 'node:assert/strict'
-import { defineCache, cacheInvalidationHandler } from '@klnap/cache-invalidation/consumers/next'
+import { defineCache } from '@klnap/cache-invalidation/consumers/next'
 import { http } from '@klnap/cache-invalidation/dispatchers/http'
 import { cacheInvalidation } from '@klnap/cache-invalidation/producers/payload'
 import { resourceChangeV1DataSchema } from '@klnap/cache-invalidation'
@@ -225,7 +299,7 @@ const cache = defineCache({
   }),
 })
 const { tags } = cache
-const POST = cacheInvalidationHandler({ config: cache, secret })
+const POST = cache.handler({ secret })
 assert.equal(typeof POST, 'function')
 assert.equal(tags.page({ locale: 'en', slug: 'about' }), 'en:page:about')
 assert.throws(() => tags.page({ locale: 'en' }), /missing param\(s\): slug/)
@@ -300,4 +374,4 @@ if [[ "$ready" != true ]]; then
   cat "$work/next-start.log"
   exit 1
 fi
-node "$repo_root/tests/fixtures/next-production/verify.mjs" "$port"
+node "$repo_root/tests/fixtures/next-production/verify.mjs" "$port" "$next_pid"

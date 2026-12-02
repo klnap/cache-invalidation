@@ -10,4 +10,4 @@ Report vulnerabilities privately through [GitHub private vulnerability reporting
 
 ## Scope
 
-The package runs inside your Payload server and Next.js route handler. Relevant reports include authorization bypass in the consumer route, secret handling in the HTTP dispatcher, request-size or event-count limits that can be bypassed, and release or supply-chain weaknesses. Releases are published from GitHub Actions with npm provenance.
+The package includes framework-independent producers, dispatchers and generic HTTP consumers, plus optional Payload and Next.js adapters. Relevant reports include event or request validation bypass, signature or secret handling errors, authorization bypass, resource-limit bypass, framework-boundary violations, and release or supply-chain weaknesses. For the supported security contract and deployment responsibilities, see the [README security section](README.md#security-and-trust). Releases are published through GitHub Actions with npm provenance.

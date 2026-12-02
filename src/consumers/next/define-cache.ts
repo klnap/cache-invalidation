@@ -18,6 +18,7 @@ import {
 } from './host-types.js'
 import { isCacheProfile } from './profile.js'
 import { buildPathDefs, buildTagDefs } from './registry-builders.js'
+import { createCacheInvalidationPostHandler } from './runtime.js'
 
 export type {
   CacheDefinition,
@@ -383,9 +384,12 @@ export const defineCache = <
   })
   const rules = normalizeRuleTree(rawRules, tagReferences, pathReferences)
 
-  return Object.freeze({
+  const definition: CacheDefinition<TTags, TPaths, TSchemas, TExecutors> = Object.freeze({
     tags,
     paths,
+    handler: (
+      options: { secret: string } & import('./consumer-types.js').CacheInvalidationHandlerOptions,
+    ) => createCacheInvalidationPostHandler({ config: definition, ...options }),
     [CACHE_DEFINITION]: Object.freeze({
       schemas: Object.freeze(schemas),
       rules,
@@ -395,4 +399,5 @@ export const defineCache = <
       pathReferences: Object.freeze(pathReferences),
     }),
   }) as unknown as CacheDefinition<TTags, TPaths, TSchemas, TExecutors>
+  return definition
 }

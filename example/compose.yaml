@@ -1,0 +1,19 @@
+name: cache-invalidation-local
+services:
+  postgres:
+    image: postgres:17.6-alpine
+    environment:
+      POSTGRES_DB: cache_invalidation_dev
+      POSTGRES_USER: cache_dev
+      POSTGRES_PASSWORD: cache_dev_only
+    ports:
+      - "127.0.0.1:${CACHE_DB_PORT:-55431}:5432"
+    volumes:
+      - cache-invalidation-postgres:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U cache_dev -d cache_invalidation_dev"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+volumes:
+  cache-invalidation-postgres:

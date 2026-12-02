@@ -1,4 +1,4 @@
-import type { Dispatcher } from '../../../core/index.js'
+import type { Dispatcher } from '../../../core/types.js'
 import { changesToRevalidationEvents } from '../schema.js'
 import { revalidationLogError } from './log.js'
 import type { RevalidationChange } from './types.js'

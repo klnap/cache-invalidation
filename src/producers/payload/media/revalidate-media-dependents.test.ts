@@ -5,6 +5,7 @@ import { resolveMediaAffectedLocales } from './resolve-media-affected-locales.ts
 import { resolveMediaDependentChanges } from './resolve-media-dependents.ts'
 import { createRevalidateMediaDependentsBeforeDelete } from './revalidate-media-dependents.ts'
 import { snapshotKey } from '../lifecycle/public-snapshots.ts'
+import { deferCacheInvalidationUntilCommit, takeDeferredDispatches } from '../lifecycle/deferred.ts'
 
 describe('media-references helpers', () => {
   it('resolves media ids from numbers, strings, and objects', () => {
@@ -487,11 +488,8 @@ describe('media dependency resolution failures', () => {
   const createRequest = (find: (args: { where?: Record<string, unknown> }) => Promise<unknown>) => {
     const errors = mock(() => {})
     const infos = mock(() => {})
-    const deferred: Array<{
-      changes: Array<{ doc: { id: string | number }; affected?: Array<{ data: { id?: unknown } }> }>
-    }> = []
     const payload = {
-      config: testConfig,
+      config: { ...testConfig, localization: false },
       collections: {},
       find,
       findByID: mock(() =>
@@ -505,7 +503,6 @@ describe('media dependency resolution failures', () => {
       locale: 'en',
       query: {},
       context: {
-        __cacheInvalidationDeferred: deferred,
         __cacheInvalidationPublicSnapshots: Object.assign(Object.create(null), {
           [`${snapshotKey('collection', 'media', 5)}\u0000en`]: {
             id: 5,
@@ -514,11 +511,18 @@ describe('media dependency resolution failures', () => {
         }),
       },
     }
-    return { deferred, errors, infos, payload, req }
+    deferCacheInvalidationUntilCommit(req as never)
+    const queued = takeDeferredDispatches(req as never)!
+    return { deferred: queued, errors, infos, payload, req }
   }
 
   it('logs incomplete resolution and defers successfully resolved targets', async () => {
-    const parent = { id: 'resolved-parent', slug: 'resolved', _status: 'published' }
+    const parent = {
+      id: 'resolved-parent',
+      slug: 'resolved',
+      _status: 'published',
+      gallery: [5],
+    }
     const { deferred, errors, infos, req } = createRequest(({ where }) => {
       if ('image' in (where ?? {})) return Promise.reject(new Error('image query failed'))
       if ('gallery' in (where ?? {})) return Promise.resolve({ docs: [parent] })

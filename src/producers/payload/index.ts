@@ -4,13 +4,12 @@ export {
   resolveExcludeFields,
 } from './exclude-fields.js'
 export {
-  type CacheInvalidationOrderableHooks,
-  cacheInvalidationOrderableHooks,
-} from './lifecycle/orderable-hooks.js'
+  deferCacheInvalidationUntilCommit,
+  type CacheInvalidationDeferral,
+  type CacheInvalidationDeferralResult,
+} from './lifecycle/deferred.js'
 export {
   cacheInvalidation,
-  type DispatcherConfig,
-  type DispatcherSelection,
   type MediaPluginConfig,
   type PayloadCacheInvalidationPluginConfig,
   type PluginSchemaExcludeConfig,

@@ -2,6 +2,13 @@
 const config = {
   forbidden: [
     {
+      name: 'integrations-no-core-barrel-imports',
+      severity: 'error',
+      comment: 'internal integrations import core leaf modules; core/index.ts is the public barrel',
+      from: { path: '^src/(producers|consumers|dispatchers)/' },
+      to: { path: '^src/core/index\\.ts$' },
+    },
+    {
       name: 'no-circular',
       severity: 'error',
       from: {},
@@ -45,14 +52,22 @@ const config = {
       },
     },
     {
+      name: 'consumers-http-no-framework-npm',
+      severity: 'error',
+      from: { path: '^src/consumers/http/' },
+      to: {
+        dependencyTypes: ['npm'],
+        path: '(^|/)node_modules/(payload|next)(/|$)',
+      },
+    },
+    {
       name: 'producers-only-core',
       severity: 'error',
-      comment:
-        'producers may import core and their own implementation; Payload plugin may compose inline HTTP config',
+      comment: 'producers may import core and their own implementation',
       from: { path: '^src/producers/' },
       to: {
         path: '^src/',
-        pathNot: ['^src/core/', '^src/producers/', '^src/dispatchers/http/'],
+        pathNot: ['^src/core/', '^src/producers/'],
       },
     },
     {

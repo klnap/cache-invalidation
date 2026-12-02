@@ -2,7 +2,12 @@ import { beforeEach, describe, expect, it, mock } from 'bun:test'
 import { Webhook } from 'standardwebhooks'
 import * as v from 'valibot'
 import type { StandardSchemaV1 } from '@standard-schema/spec'
-import type { CacheInvalidationExecutor, CacheProfile, DefineCacheInput } from './consumer-types.js'
+import type {
+  CacheInvalidationExecutor,
+  CacheInvalidationHandlerOptions,
+  CacheProfile,
+  DefineCacheInput,
+} from './consumer-types.js'
 import { CACHE_DEFINITION } from './consumer-types.js'
 import type { PathDeclarations, TagDeclarations } from './host-types.js'
 import { resourceChangeV1DataSchema } from '../../core/resource-changed-schema.js'
@@ -10,11 +15,24 @@ import { resourceChangeV1DataSchema } from '../../core/resource-changed-schema.j
 const revalidateTag = mock((_tag: string, _profile: unknown) => {})
 const revalidatePath = mock((_path: string, _type?: string) => {})
 mock.module('next/cache.js', () => ({ revalidateTag, revalidatePath }))
-const { cacheInvalidationHandler, defineCache } = await import('./index.js')
-const { planEvent } = await import('./runtime.js')
+const { defineCache } = await import('./index.js')
+const { planEvent } = await import('./planner.js')
 
 const secret = `whsec_${Buffer.from('consumer-test-secret').toString('base64')}`
 const source = 'https://cms.example/revalidation'
+
+const createPostHandler = <
+  T extends {
+    handler: (
+      input: { secret: string } & CacheInvalidationHandlerOptions,
+    ) => (request: Request) => Promise<Response>
+  },
+>(
+  input: { config: T; secret: string } & CacheInvalidationHandlerOptions,
+) => {
+  const { config, ...options } = input
+  return config.handler(options)
+}
 
 const signedRequest = (body: unknown, contentType = 'application/cloudevents+json') => {
   const raw = JSON.stringify(body)
@@ -186,11 +204,7 @@ const testConsumer = <
     schemas: { ...payloadTestSchemas, ...schemas },
     ...cacheInput,
   } as DefineCacheInput<TTags, TPaths, PayloadTestSchemas & TSchemas, TExecutors>)
-  const POST = cacheInvalidationHandler({
-    config,
-    secret: signingSecret,
-    ...handlerOptions,
-  } as never)
+  const POST = config.handler({ secret: signingSecret, ...handlerOptions })
   return { ...config, POST }
 }
 
@@ -237,7 +251,7 @@ it('resolves a nested parameterized tag from a validated custom event schema', a
       })),
     }),
   })
-  const POST = cacheInvalidationHandler({ config, secret })
+  const POST = createPostHandler({ config, secret })
   const response = await POST(
     signedRequest({
       specversion: '1.0',
@@ -291,7 +305,7 @@ describe('defineCache', () => {
     groupProfile.expire = 0
     globalProfile.expire = 0
 
-    const POST = cacheInvalidationHandler({ config, secret })
+    const POST = createPostHandler({ config, secret })
     const send = async (type: string, id: string) =>
       POST(
         signedRequest({
@@ -1175,7 +1189,7 @@ describe('defineCache', () => {
       tags: { first: 'first', second: 'second' },
       rules: ({ tags }) => ({ 'com.example.logger-failure': [tags.first, tags.second] }),
     })
-    const POST = cacheInvalidationHandler({
+    const POST = createPostHandler({
       config,
       secret,
       logger: {
@@ -1217,7 +1231,7 @@ describe('defineCache', () => {
       tags: { event: 'event' },
       rules: () => ({ 'com.example.async-rule': resolver as never }),
     })
-    const POST = cacheInvalidationHandler({ config, secret })
+    const POST = createPostHandler({ config, secret })
     const unhandled: unknown[] = []
     const onUnhandled = (reason: unknown) => unhandled.push(reason)
     process.on('unhandledRejection', onUnhandled)

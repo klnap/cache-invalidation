@@ -1,11 +1,10 @@
 import type { CloudEvent, DispatchOutcome, Dispatcher } from '@klnap/cache-invalidation'
+import { createCacheInvalidationProducer } from '@klnap/cache-invalidation'
+import { createWebhookHandler } from '@klnap/cache-invalidation/consumers/http'
 import { resourceChangeV1DataSchema } from '@klnap/cache-invalidation'
 import { http } from '@klnap/cache-invalidation/dispatchers/http'
-import { cacheInvalidationHandler, defineCache } from '@klnap/cache-invalidation/consumers/next'
-import {
-  cacheInvalidation,
-  cacheInvalidationOrderableHooks,
-} from '@klnap/cache-invalidation/producers/payload'
+import { defineCache } from '@klnap/cache-invalidation/consumers/next'
+import { cacheInvalidation } from '@klnap/cache-invalidation/producers/payload'
 import type { CollectionConfig, GlobalConfig } from 'payload'
 import * as v from 'valibot'
 
@@ -42,8 +41,7 @@ const cache = defineCache({
   },
 })
 
-const POST = cacheInvalidationHandler({
-  config: cache,
+const POST = cache.handler({
   secret: 'whsec_c2VjcmV0',
   allowedSources: ['https://cms.example.com', 'https://index.example.com'],
 })
@@ -65,14 +63,8 @@ cacheInvalidation({
 cacheInvalidation({
   source: 'https://cms.example.com',
   collections: { pages: true },
-  dispatcher: {
-    targets: {
-      website: { url: 'https://example.test/api/invalidate', secret: 'whsec_c2VjcmV0' },
-    },
-  },
+  dispatcher,
 })
-cacheInvalidationOrderableHooks()
-
 const localCollection: CollectionConfig = {
   slug: 'articles',
   custom: {
@@ -116,3 +108,28 @@ const customDispatcher: Dispatcher = {
 }
 void customDispatcher
 void event
+const producer = createCacheInvalidationProducer({ source: 'https://cms.example.com', dispatcher })
+void producer.emit({ type: 'catalog.product.updated', data: { id: '42' } })
+const genericHandler = createWebhookHandler({
+  secret: 'whsec_c2VjcmV0',
+  onEvents: async (events) => {
+    const unknownPayload: unknown = events[0]?.data
+    void unknownPayload
+  },
+})
+const typedHandler = createWebhookHandler({
+  secret: 'whsec_c2VjcmV0',
+  schemas: { 'catalog.product.stocked': v.object({ productId: v.string(), quantity: v.number() }) },
+  onEvents: async (events) => {
+    const data = events[0]!.data
+    if (data) {
+      const quantity: number = data.quantity
+      void quantity
+      // @ts-expect-error Schema output inference rejects values outside the validated output.
+      const invalid: string = data.quantity
+      void invalid
+    }
+  },
+})
+void typedHandler
+void genericHandler

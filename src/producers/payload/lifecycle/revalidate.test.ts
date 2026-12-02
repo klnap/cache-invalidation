@@ -1,6 +1,6 @@
-import { beforeEach, describe, expect, it, mock } from 'bun:test'
+import { afterEach, beforeEach, describe, expect, it, mock } from 'bun:test'
 
-import { deferRevalidationUntilCommit } from './deferred.ts'
+import { deferCacheInvalidationUntilCommit } from './deferred.ts'
 import {
   docsContentEqual,
   getOperation,
@@ -16,8 +16,13 @@ import {
   shouldSkipUnpublishedLocaleDoc,
 } from './helpers.ts'
 import { runRevalidationHookFailOpen as executeHook } from './revalidate.ts'
-import { snapshotKey } from './public-snapshots.ts'
-import { createCaptureCollectionPublicBeforeChange } from './public-snapshots.ts'
+import {
+  createCaptureCollectionPublicBeforeChange,
+  createCaptureGlobalPublicBeforeChange,
+  snapshotKey,
+} from './public-snapshots.ts'
+
+const originalFetch = globalThis.fetch
 
 const seedPublicBefore = (args: RevalidateArgs) => {
   const extended = args as RevalidateArgs & {
@@ -77,7 +82,7 @@ const runCommitted = async (
     ...args.req,
     context: {},
   } as typeof args.req
-  const deferral = deferRevalidationUntilCommit(req)
+  const deferral = deferCacheInvalidationUntilCommit(req)
   await runHookUnflushed({ ...args, req }, dispatcher, options)
   await deferral.flush()
 }
@@ -396,6 +401,12 @@ describe('skip rules', () => {
 describe('revalidate', () => {
   beforeEach(() => {
     mock.restore()
+    globalThis.fetch = originalFetch
+  })
+
+  afterEach(() => {
+    mock.restore()
+    globalThis.fetch = originalFetch
   })
 
   const createTestRevalidate = async (targets: Array<{ url: string; secret: string }>) => {
@@ -438,6 +449,7 @@ describe('revalidate', () => {
             Promise.resolve({
               id: '1',
               title: 'Hello',
+              position: 2,
               _status: 'published',
             }),
           ),
@@ -460,10 +472,11 @@ describe('revalidate', () => {
       doc: {
         id: '1',
         title: 'Hello',
+        position: 2,
         _status: 'published',
         updatedAt: saveAt,
       },
-      previousDoc: { id: '1', title: 'Old' },
+      previousDoc: { id: '1', title: 'Old', position: 1 },
       collection: {
         slug: 'projects',
         versions: { drafts: true },
@@ -481,6 +494,8 @@ describe('revalidate', () => {
     expect(body[0]?.source).toBe('https://cms.example/revalidation')
     expect(body[0]?.data.before).toEqual(expect.objectContaining({ id: '1', title: 'Old' }))
     expect(body[0]?.data.after).toEqual(expect.objectContaining({ id: '1', title: 'Hello' }))
+    expect(body[0]?.data.before).toEqual(expect.objectContaining({ position: 1 }))
+    expect(body[0]?.data.after).toEqual(expect.objectContaining({ position: 2 }))
     expect(loggerError).toHaveBeenCalled()
   })
 
@@ -528,6 +543,44 @@ describe('revalidate', () => {
     expect(
       (req.context as Record<string, unknown>).__cacheInvalidationPublicSnapshots,
     ).toBeDefined()
+  })
+
+  it('does not read previous public state for a collection draft save', async () => {
+    const findByID = mock(() => Promise.resolve({ id: '1', title: 'Published' }))
+    const req = {
+      ...baseReq,
+      query: { draft: 'true' },
+      context: {},
+      payload: { ...baseReq.payload, findByID },
+    }
+
+    await createCaptureCollectionPublicBeforeChange()({
+      operation: 'update',
+      req,
+      data: { title: 'Draft edit' },
+      originalDoc: { id: '1', title: 'Published' },
+      collection: { slug: 'projects' },
+    } as never)
+
+    expect(findByID).not.toHaveBeenCalled()
+  })
+
+  it('does not read previous public state for a global draft save', async () => {
+    const findGlobal = mock(() => Promise.resolve({ title: 'Published' }))
+    const req = {
+      ...baseReq,
+      query: { draft: true },
+      context: {},
+      payload: { ...baseReq.payload, findGlobal },
+    }
+
+    await createCaptureGlobalPublicBeforeChange()({
+      req,
+      data: { title: 'Draft edit' },
+      global: { slug: 'site-settings' },
+    } as never)
+
+    expect(findGlobal).not.toHaveBeenCalled()
   })
 
   it('POSTs to every configured target with independent Standard Webhooks signatures', async () => {

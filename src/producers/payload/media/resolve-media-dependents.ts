@@ -4,7 +4,6 @@ import {
   hasLocaleData,
   nestedReadRequest,
   type RevalidationChange,
-  readCollectionIdentity,
   toTypedLocale,
 } from '../lifecycle/helpers.js'
 import {
@@ -110,14 +109,12 @@ export const resolveCollectionDependents = async ({
               : status
           if (ref.hasDrafts && operation !== 'delete' && localeStatus !== 'published') continue
 
-          const identity = readCollectionIdentity(localeDoc)
           changes.push({
             type: 'collection',
             slug: ref.slug,
             operation,
             locale,
             doc: localeDoc,
-            ...(identity.routeSlug !== undefined ? { routeSlug: identity.routeSlug } : {}),
           })
         }
 

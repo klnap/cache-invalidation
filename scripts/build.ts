@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process'
-import { access, lstat, mkdtemp, rename, rm } from 'node:fs/promises'
+import { access, cp, lstat, mkdir, mkdtemp, readdir, rename, rm, unlink } from 'node:fs/promises'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -71,6 +71,43 @@ const compileSource = async (outputDirectory: string): Promise<void> => {
     throw new Error(
       `TypeScript build failed${result.status === null ? '' : ` (exit ${result.status})`}`,
     )
+  }
+}
+
+const walkFiles = async (root: string, directory = root): Promise<string[]> => {
+  const entries = await readdir(directory, { withFileTypes: true })
+  const files: string[] = []
+  for (const entry of entries) {
+    const path = join(directory, entry.name)
+    if (entry.isDirectory()) files.push(...(await walkFiles(root, path)))
+    else if (entry.isFile()) files.push(path.slice(root.length + 1))
+  }
+  return files
+}
+
+/** Install a successful development build without ever making dist unavailable. */
+export const buildDevelopmentDistribution = async (): Promise<void> => {
+  const stagingRoot = await mkdtemp(join(projectRoot, '.cache-invalidation-dev-build-'))
+  const stagedOutput = join(stagingRoot, 'dist')
+  const outputDirectory = join(projectRoot, 'dist')
+  try {
+    await compileSource(stagedOutput)
+    const stagedFiles = await walkFiles(stagedOutput)
+    for (const relativePath of stagedFiles) {
+      const source = join(stagedOutput, relativePath)
+      const destination = join(outputDirectory, relativePath)
+      await mkdir(dirname(destination), { recursive: true })
+      const temporary = `${destination}.${process.pid}.tmp`
+      await cp(source, temporary)
+      await rename(temporary, destination)
+    }
+
+    const currentFiles = new Set(stagedFiles)
+    for (const oldFile of await walkFiles(outputDirectory)) {
+      if (!currentFiles.has(oldFile)) await unlink(join(outputDirectory, oldFile))
+    }
+  } finally {
+    await rm(stagingRoot, { recursive: true, force: true })
   }
 }
 

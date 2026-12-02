@@ -9,9 +9,7 @@ const revalidateTag = mock((tag: string) => {
 })
 const revalidatePath = mock((_path: string) => {})
 mock.module('next/cache.js', () => ({ revalidateTag, revalidatePath }))
-const { cacheInvalidationHandler, defineCache } = await import(
-  '../../../../src/consumers/next/index.js'
-)
+const { defineCache } = await import('../../../../src/consumers/next/index.js')
 
 const secret = `whsec_${Buffer.from('commerce-test-secret').toString('base64')}`
 const medusaSource = 'https://commerce.example/events'
@@ -142,7 +140,7 @@ describe('composable commerce projection', () => {
         },
       },
     })
-    return cacheInvalidationHandler({ config, secret })
+    return config.handler({ secret })
   }
 
   it('projects Payload and Medusa changes before Next invalidation, including old and new identifiers', async () => {

@@ -5,8 +5,11 @@
  * Changes are deduplicated by (type, collection/global, locale, document, operation) before they are
  * dispatched, so a document in a locale is named once even when several writes in the transaction touched it.
  */
-import type { Dispatcher } from '../../../core/index.js'
+import type { Dispatcher, DispatchOutcome } from '../../../core/types.js'
+import type { CloudEvent } from '../../../core/cloudevents.js'
+import { changesToRevalidationEvents } from '../schema.js'
 import { postRevalidationChanges } from './dispatch.js'
+import { revalidationLogError } from './log.js'
 import type { RevalidationChange } from './types.js'
 
 type DeferredRequest = { context?: Record<string, unknown> }
@@ -25,38 +28,62 @@ type DeferredChanges = {
   dispatcher: Dispatcher
 }
 
-const DEFERRED_KEY = '__cacheInvalidationDeferred'
-
-/** Set by writes that are not locale edits (for example a global reorder): dispatch every locale. */
-const ALL_LOCALES_KEY = '__cacheInvalidationAllLocales'
-
-/** Set by writes that change only `_order`. */
-const ORDER_ONLY_KEY = '__cacheInvalidationOrderOnly'
-
-export type RevalidationDeferral = {
-  /** Dispatches this request's changes. Call only after commit. */
-  flush: () => Promise<void>
-  /** Drops deferred changes after the transaction rolled back. */
+export type CacheInvalidationDeferral = {
+  /**
+   * Dispatches this request's captured changes. The transaction owner must call this only after the
+   * outermost transaction commits. The result includes events and delivery outcomes for recovery.
+   */
+  flush: () => Promise<CacheInvalidationDeferralResult>
+  /** Drops captured changes after rollback. It cannot retract a flush that has already started. */
   discard: () => void
 }
 
-/** Change keys already staged by this transaction, so repeated writes do not dispatch duplicates. */
-const seenByQueue = new WeakMap<DeferredChanges[], Set<string>>()
+export type CacheInvalidationDeferralResult = {
+  status: DispatchOutcome['status'] | 'discarded'
+  deliveries: readonly {
+    source: string
+    dataschema?: string
+    events: readonly CloudEvent[]
+    outcome: DispatchOutcome
+    /** Present when the dispatcher threw; remote acceptance is unknown. */
+    error?: string
+  }[]
+}
+
+type DeferredQueue = {
+  changes: DeferredChanges[]
+  seen: Set<string>
+  phase: 'active' | 'flushing'
+}
+
+/** Private request identity prevents request context from manufacturing a deferral. */
+const deferredByRequest = new WeakMap<DeferredRequest, DeferredQueue>()
 
 /** Starts deferral for this request. Nested writes in the same request queue into it. */
-export const deferRevalidationUntilCommit = (req: DeferredRequest): RevalidationDeferral => {
-  const queue: DeferredChanges[] = []
-  req.context = req.context ?? {}
-  req.context[DEFERRED_KEY] = queue
+export const deferCacheInvalidationUntilCommit = (
+  req: DeferredRequest,
+): CacheInvalidationDeferral => {
+  if (deferredByRequest.has(req)) {
+    throw new Error('cacheInvalidation: this request already has an active or flushing deferral')
+  }
+  const queue: DeferredQueue = { changes: [], seen: new Set(), phase: 'active' }
+  deferredByRequest.set(req, queue)
+  let state: 'active' | 'flushing' | 'finished' | 'discarded' = 'active'
+  let flushPromise: Promise<CacheInvalidationDeferralResult> | undefined
 
   const release = () => {
-    if (req.context?.[DEFERRED_KEY] === queue) delete req.context[DEFERRED_KEY]
+    if (deferredByRequest.get(req) === queue) deferredByRequest.delete(req)
   }
 
   return {
-    flush: async () => {
-      release()
-      const pending = queue.splice(0)
+    flush: () => {
+      if (flushPromise) return flushPromise
+      if (state === 'discarded') return Promise.resolve({ status: 'discarded', deliveries: [] })
+      if (state === 'finished') return Promise.resolve({ status: 'accepted', deliveries: [] })
+      state = 'flushing'
+      queue.phase = 'flushing'
+      const pending = queue.changes.splice(0)
+      queue.seen.clear()
       const byDispatcher = new Map<Dispatcher, Map<string, DeferredChanges[]>>()
       for (const entry of pending) {
         const bySource = byDispatcher.get(entry.dispatcher) ?? new Map()
@@ -64,31 +91,106 @@ export const deferRevalidationUntilCommit = (req: DeferredRequest): Revalidation
         bySource.set(destination, [...(bySource.get(destination) ?? []), entry])
         byDispatcher.set(entry.dispatcher, bySource)
       }
-      for (const bySource of byDispatcher.values()) {
-        for (const entries of bySource.values()) {
-          const [first] = entries
-          if (!first) continue
-          await postRevalidationChanges({
-            changes: entries.flatMap((entry) => entry.changes),
-            source: first.source,
-            ...(first.dataschema === undefined ? {} : { dataschema: first.dataschema }),
-            dispatcher: first.dispatcher,
-            logger: first.logger,
-          })
+      flushPromise = (async () => {
+        const deliveries: Array<CacheInvalidationDeferralResult['deliveries'][number]> = []
+        try {
+          for (const bySource of byDispatcher.values()) {
+            for (const entries of bySource.values()) {
+              const first = entries[0]
+              if (!first) continue
+              let events: CloudEvent[]
+              try {
+                events = changesToRevalidationEvents(
+                  entries.flatMap((entry) => entry.changes),
+                  first.source,
+                  first.dataschema,
+                )
+              } catch {
+                const error = 'Could not create CloudEvents from captured Payload changes.'
+                safeLogDeferralError(first.logger, error)
+                deliveries.push({
+                  source: first.source,
+                  ...(first.dataschema === undefined ? {} : { dataschema: first.dataschema }),
+                  events: [],
+                  outcome: { status: 'failed', results: [] },
+                  error,
+                })
+                continue
+              }
+              try {
+                const outcome = await first.dispatcher.dispatch({ events })
+                if (outcome.status !== 'accepted') {
+                  const errors = outcome.results.flatMap((result) => result.error?.message ?? [])
+                  safeLogDeferralError(
+                    first.logger,
+                    `dispatcher ${outcome.status}${errors.length ? ` · ${errors.join('; ')}` : ''}`,
+                  )
+                }
+                deliveries.push({
+                  source: first.source,
+                  ...(first.dataschema === undefined ? {} : { dataschema: first.dataschema }),
+                  events,
+                  outcome,
+                })
+              } catch {
+                const error =
+                  'Dispatcher threw during post-commit delivery; remote outcome is unknown.'
+                safeLogDeferralError(first.logger, error)
+                deliveries.push({
+                  source: first.source,
+                  ...(first.dataschema === undefined ? {} : { dataschema: first.dataschema }),
+                  events,
+                  outcome: { status: 'unknown', results: [] },
+                  error,
+                })
+              }
+            }
+          }
+        } finally {
+          state = 'finished'
+          release()
         }
-      }
+        return { status: aggregateDeferredStatus(deliveries), deliveries }
+      })()
+      return flushPromise
     },
     discard: () => {
+      if (state !== 'active') return
+      state = 'discarded'
       release()
-      queue.length = 0
-      seenByQueue.delete(queue)
+      queue.changes.length = 0
+      queue.seen.clear()
     },
   }
 }
 
+const safeLogDeferralError = (logger: RevalidationLogger, message: string): void => {
+  try {
+    revalidationLogError(logger, message)
+  } catch {
+    // Logging failures must not hide a committed mutation's delivery outcome.
+  }
+}
+
+const aggregateDeferredStatus = (
+  deliveries: readonly CacheInvalidationDeferralResult['deliveries'][number][],
+): CacheInvalidationDeferralResult['status'] => {
+  if (deliveries.length === 0 || deliveries.every(({ outcome }) => outcome.status === 'accepted')) {
+    return 'accepted'
+  }
+  if (
+    deliveries.some(({ outcome }) => outcome.status === 'accepted' || outcome.status === 'partial')
+  ) {
+    return 'partial'
+  }
+  if (deliveries.some(({ outcome }) => outcome.status === 'unknown')) return 'unknown'
+  if (deliveries.every(({ outcome }) => outcome.status === 'rejected')) return 'rejected'
+  return 'failed'
+}
+
 /**
- * Defers changes until `flush()` when a transaction owner is active. Otherwise, dispatch is attempted
- * shortly after the hook returns so the Payload write can commit first.
+ * Defers changes until `flush()` when a transaction owner is active. Otherwise, dispatch follows a
+ * fixed-delay best-effort attempt; Payload hooks do not expose a general post-commit callback.
  */
 export const dispatchRevalidationChanges = async ({
   req,
@@ -105,15 +207,15 @@ export const dispatchRevalidationChanges = async ({
   logger: RevalidationLogger
   dispatcher: Dispatcher
 }): Promise<void> => {
-  const queue = takeDeferredDispatches(req)
+  const foundQueue = deferredByRequest.get(req)
+  const queueState = foundQueue?.phase === 'active' ? foundQueue : undefined
+  const queue = queueState?.changes
   let fresh = changes
   if (queue) {
-    const seen = seenByQueue.get(queue) ?? new Set<string>()
-    seenByQueue.set(queue, seen)
     fresh = changes.filter((change) => {
       const key = `${source}\u0000${changeKey(change)}`
-      if (seen.has(key)) return false
-      seen.add(key)
+      if (queueState!.seen.has(key)) return false
+      queueState!.seen.add(key)
       return true
     })
   }
@@ -138,7 +240,10 @@ export const dispatchRevalidationChanges = async ({
   })
 }
 
-/** Best-effort dispatch after the hook returns. There is no durable retry or recovery. */
+/**
+ * Dispatches after a fixed delay as best effort. The delay does not establish transaction
+ * completion or prevent delivery from racing a rollback.
+ */
 const scheduleBestEffortDispatch = (args: {
   changes: RevalidationChange[]
   source: string
@@ -154,31 +259,9 @@ const scheduleBestEffortDispatch = (args: {
 
 /** Returns the active deferred queue for this request, if any. */
 export const takeDeferredDispatches = (req: DeferredRequest): DeferredChanges[] | undefined => {
-  const queue = req.context?.[DEFERRED_KEY]
-  return Array.isArray(queue) ? (queue as DeferredChanges[]) : undefined
+  const queue = deferredByRequest.get(req)
+  return queue?.phase === 'active' ? queue.changes : undefined
 }
-
-/** Marks this request as a global write: revalidation covers every configured locale. */
-export const markRevalidationAllLocales = (req: DeferredRequest): void => {
-  req.context = req.context ?? {}
-  req.context[ALL_LOCALES_KEY] = true
-}
-
-export const isRevalidationAllLocales = (req: DeferredRequest): boolean =>
-  req.context?.[ALL_LOCALES_KEY] === true
-
-/**
- * Marks this request as writing only the order key (no content, no publication change). Neighbour
- * resolution may then take the previous key from the hook's previous document and derive visibility
- * from the locale's current list.
- */
-export const markRevalidationOrderOnly = (req: DeferredRequest): void => {
-  req.context = req.context ?? {}
-  req.context[ORDER_ONLY_KEY] = true
-}
-
-export const isRevalidationOrderOnly = (req: DeferredRequest): boolean =>
-  req.context?.[ORDER_ONLY_KEY] === true
 
 const changeKey = (change: RevalidationChange): string =>
   [

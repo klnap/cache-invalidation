@@ -1,0 +1,21 @@
+{
+  "name": "cache-invalidation-payload-example",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "next dev --turbopack",
+    "build": "next build",
+    "start": "next start",
+    "importmap": "payload generate:importmap --config src/payload.config.ts",
+    "types": "payload generate:types --config src/payload.config.ts",
+    "seed": "bun src/seed.ts"
+  },
+  "dependencies": {
+    "@klnap/cache-invalidation": "link:../..",
+    "@floating-ui/react": "0.27.20",
+    "@payloadcms/db-postgres": "3.94.1",
+    "@payloadcms/next": "3.94.1",
+    "clsx": "2.1.1",
+    "sharp": "0.35.6"
+  }
+}

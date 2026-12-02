@@ -4,7 +4,7 @@ import { resolveMediaDependentChanges } from './resolve-media-dependents.js'
 const upload = { name: 'hero', type: 'upload', relationTo: 'media' }
 
 describe('media-triggered events carry the parent identity', () => {
-  it('uses the public routing slug and stable document identity', async () => {
+  it('keeps the public route slug and stable document identity in the parent document', async () => {
     const find = mock(({ where }: { where?: Record<string, unknown> }) =>
       Promise.resolve({
         docs:
@@ -42,7 +42,7 @@ describe('media-triggered events carry the parent identity', () => {
 
     expect(changes).toHaveLength(1)
     expect(complete).toBe(true)
-    expect(changes[0]).toMatchObject({ routeSlug: 'b' })
+    expect(changes[0]?.doc).toMatchObject({ id: 1, slug: 'b' })
     expect(failures).toEqual([])
   })
 })

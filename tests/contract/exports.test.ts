@@ -12,6 +12,7 @@ const publicExports = {
     'CloudEventParseError',
     'aggregateDispatchOutcomes',
     'createDispatchError',
+    'createCacheInvalidationProducer',
     'matchesEventSelector',
     'parseCloudEvents',
     'resourceChangeV1DataSchema',
@@ -23,10 +24,11 @@ const publicExports = {
     'normalizeExcludeFields',
     'readCacheInvalidationExcludeFields',
     'resolveExcludeFields',
-    'cacheInvalidationOrderableHooks',
+    'deferCacheInvalidationUntilCommit',
     'cacheInvalidation',
   ],
-  './consumers/next': ['defineCache', 'cacheInvalidationHandler'],
+  './consumers/next': ['defineCache'],
+  './consumers/http': ['createWebhookHandler'],
   './dispatchers': ['http'],
   './dispatchers/http': ['http'],
 } as const
@@ -48,6 +50,7 @@ describe('package export subpaths', () => {
       const mod = await import(specifier)
       expect(Object.keys(mod).sort()).toEqual([...names].sort())
       if (subpath === './consumers/next') {
+        expect(mod).not.toHaveProperty('cacheInvalidationHandler')
         expect(mod).not.toHaveProperty('revalidationHandler')
         expect(mod).not.toHaveProperty('defineRevalidation')
       }
