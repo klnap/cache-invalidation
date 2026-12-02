@@ -38,6 +38,10 @@
       "types": "./dist/consumers/next/index.d.ts",
       "default": "./dist/consumers/next/index.js"
     },
+    "./consumers/http": {
+      "types": "./dist/consumers/http/index.d.ts",
+      "default": "./dist/consumers/http/index.js"
+    },
     "./dispatchers": {
       "types": "./dist/dispatchers/index.d.ts",
       "default": "./dist/dispatchers/index.js"
@@ -49,17 +53,14 @@
   },
   "files": [
     "dist",
-    "docs/concepts",
-    "docs/consumers",
-    "docs/dispatchers",
-    "docs/migration",
-    "docs/producers",
-    "docs/extending.md",
-    "docs/reliability.md",
-    "docs/security.md",
-    "docs/troubleshooting.md",
+    "docs/next.md",
+    "docs/payload.md",
+    "docs/performance.md",
+    "MIGRATING.md",
     "README.md",
     "CHANGELOG.md",
+    "SECURITY.md",
+    "example/README.md",
     "LICENSE"
   ],
   "scripts": {
@@ -72,8 +73,12 @@
     "typecheck": "bun run build && tsc -p tsconfig.json && tsc -p tsconfig.types.json",
     "test": "bun test src tests/unit tests/contract tests/docs",
     "test:integration": "bun test --timeout=30000 tests/integration/payload-revalidation.int.test.ts tests/integration/media-dependents.int.test.ts",
-    "test:orderable-integration": "scripts/test-orderable-integration.sh",
+    "test:integration:postgres": "bun test --timeout=30000 tests/integration/transaction-postgres.int.test.ts tests/integration/localization-postgres.int.test.ts",
     "test:consumer-smoke": "bun run build && scripts/consumer-smoke.sh",
+    "performance:baseline": "bun run scripts/performance-baseline.ts",
+    "performance:api": "bun run scripts/performance-api.ts",
+    "performance:http": "bun run scripts/performance-http.ts",
+    "performance:postgres-rtt": "bun run scripts/performance-postgres-rtt.ts",
     "format": "biome format .",
     "format:write": "biome format --write .",
     "lint": "biome lint .",
@@ -105,22 +110,23 @@
     "@arethetypeswrong/cli": "0.18.5",
     "@biomejs/biome": "2.6.8",
     "@changesets/cli": "3.0.3",
+    "@payloadcms/db-postgres": "3.94.1",
     "@payloadcms/db-sqlite": "3.94.1",
     "@swc/core": "1.16.22",
     "@types/bun": "1.4.5",
     "@types/node": "22.19.3",
     "@types/react": "19.2.2",
     "@types/react-dom": "19.2.2",
+    "cloudevents": "^10.0.0",
     "dependency-cruiser": "18.9.0",
     "knip": "6.48.0",
     "next": "16.4.6",
-    "npm": "12.2.3",
     "payload": "3.94.1",
+    "publint": "0.3.25",
     "react": "19.2.0",
     "react-dom": "19.2.0",
-    "valibot": "1.5.0",
-    "publint": "0.3.25",
-    "typescript": "7.0.2"
+    "typescript": "7.0.2",
+    "valibot": "1.5.0"
   },
   "engines": {
     "node": "^22.23.5 || ^24.22.3 || >=26.13.1"

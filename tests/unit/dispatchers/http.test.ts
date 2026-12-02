@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, mock } from 'bun:test'
+import { createHmac } from 'node:crypto'
 import { Webhook } from 'standardwebhooks'
 import { http } from '../../../src/dispatchers/http/index.ts'
 import type { CloudEvent } from '../../../src/core/cloudevents.ts'
@@ -34,9 +35,19 @@ describe('http dispatcher', () => {
     const [url, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit]
     const headers = new Headers(init.headers)
     const webhook = new Webhook(secret)
+    const body = String(init.body)
+    const webhookId = headers.get('webhook-id')!
+    const timestamp = headers.get('webhook-timestamp')!
+    const expectedSignature = createHmac(
+      'sha256',
+      Buffer.from(secret.slice('whsec_'.length), 'base64'),
+    )
+      .update(`${webhookId}.${timestamp}.${body}`)
+      .digest('base64')
     expect(url).toBe('https://example.test/revalidate')
     expect(headers.get('content-type')).toBe('application/cloudevents+json')
-    expect(headers.get('webhook-id')).toMatch(/^wh_/)
+    expect(webhookId).toMatch(/^wh_/)
+    expect(headers.get('webhook-signature')?.split(' ')).toContain(`v1,${expectedSignature}`)
     expect(() =>
       webhook.verify(init.body as string, {
         'webhook-id': headers.get('webhook-id')!,
@@ -209,6 +220,26 @@ describe('http dispatcher', () => {
     )
   })
 
+  it('rejects inherited target credentials and unsafe dispatcher configuration objects', () => {
+    const inheritedTarget = Object.create({ url: 'https://example.test', secret })
+    expect(() => http({ targets: { website: inheritedTarget } })).toThrow(/plain object/)
+    expect(() =>
+      http({
+        targets: { website: { url: 'https://example.test', secret } },
+        allowInsecure: 'yes' as never,
+      }),
+    ).toThrow(/allowInsecure/)
+    const configWithGetter = Object.defineProperty(
+      { targets: { website: { url: 'https://example.test', secret } } },
+      'timeoutMs',
+      {
+        enumerable: true,
+        get: () => 1,
+      },
+    )
+    expect(() => http(configWithGetter)).toThrow(/data property/)
+  })
+
   it('validates HTTPS targets and bounded event chunk sizes at configuration time', () => {
     expect(() => http({ targets: {} })).toThrow()
     expect(() => http({ targets: { website: { url: 'ftp://example.test', secret } } })).toThrow()
@@ -244,6 +275,35 @@ describe('http dispatcher', () => {
       targets: { website: { url: 'https://example.test', secret } },
     }).dispatch({ events: [event('retry')] })
     expect(retried).toMatchObject({ status: 'accepted', results: [{ attempts: 2 }] })
+
+    let timedOutCalls = 0
+    globalThis.fetch = mock(async () => {
+      timedOutCalls += 1
+      return new Response(null, { status: timedOutCalls === 1 ? 408 : 204 })
+    }) as unknown as typeof fetch
+    const requestTimeout = await http({
+      retries: 1,
+      retryDelayMs: 0,
+      targets: { website: { url: 'https://example.test', secret } },
+    }).dispatch({ events: [event('request-timeout')] })
+    expect(timedOutCalls).toBe(2)
+    expect(requestTimeout).toMatchObject({ status: 'accepted', results: [{ attempts: 2 }] })
+
+    const retryAfterTimes: number[] = []
+    globalThis.fetch = mock(async () => {
+      retryAfterTimes.push(Date.now())
+      return new Response(null, {
+        status: retryAfterTimes.length === 1 ? 429 : 204,
+        headers: retryAfterTimes.length === 1 ? { 'retry-after': '1' } : undefined,
+      })
+    }) as unknown as typeof fetch
+    const retryAfter = await http({
+      retries: 1,
+      retryDelayMs: 0,
+      targets: { website: { url: 'https://example.test', secret } },
+    }).dispatch({ events: [event('retry-after')] })
+    expect(retryAfterTimes[1]! - retryAfterTimes[0]!).toBeGreaterThanOrEqual(950)
+    expect(retryAfter).toMatchObject({ status: 'accepted', results: [{ attempts: 2 }] })
 
     const deadlineFetch = mock(
       (_input: RequestInfo | URL, init?: RequestInit) =>

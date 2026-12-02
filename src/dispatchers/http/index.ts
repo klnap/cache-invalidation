@@ -15,6 +15,7 @@ import {
 } from '../../core/cloudevents.js'
 import { matchesEventSelector } from '../../core/event-selector.js'
 import type {
+  DeliveryStatus,
   Dispatcher,
   DispatchInput,
   DispatchOutcome,
@@ -56,8 +57,9 @@ const assertIntegerRange = (name: string, value: number, min: number, max: numbe
 }
 
 type AttemptResult = {
-  status: TargetDispatchResult['status']
+  status: DeliveryStatus
   retryable: boolean
+  retryAfterMs?: number
   error?: TargetDispatchResult['error']
 }
 
@@ -81,6 +83,17 @@ const pause = (ms: number, deadline: AbortSignal): Promise<void> =>
     }
     deadline.addEventListener('abort', done, { once: true })
   })
+
+const retryAfterDelay = (value: string | null, now: number): number | undefined => {
+  if (!value) return undefined
+  const seconds = /^\d+$/.test(value) ? Number(value) : undefined
+  if (seconds !== undefined && Number.isFinite(seconds)) {
+    return Math.min(seconds * 1000, MAX_DEADLINE_MS)
+  }
+  const timestamp = Date.parse(value)
+  if (!Number.isFinite(timestamp)) return undefined
+  return Math.min(Math.max(0, timestamp - now), MAX_DEADLINE_MS)
+}
 
 const attemptPost = async (target: Target, options: PostOptions): Promise<AttemptResult> => {
   if (options.deadline.aborted) {
@@ -115,17 +128,19 @@ const attemptPost = async (target: Target, options: PostOptions): Promise<Attemp
     if (response.status >= 200 && response.status < 300) {
       return { status: 'accepted', retryable: false }
     }
-    if (response.status === 429) {
+    if (response.status === 408 || response.status === 429) {
       return {
         status: 'rejected',
         retryable: true,
-        error: createDispatchError('HTTP_REJECTED', 'HTTP 429'),
+        retryAfterMs: retryAfterDelay(response.headers.get('retry-after'), Date.now()),
+        error: createDispatchError('HTTP_REJECTED', `HTTP ${response.status}`),
       }
     }
     if (response.status >= 500) {
       return {
         status: 'failed',
         retryable: true,
+        retryAfterMs: retryAfterDelay(response.headers.get('retry-after'), Date.now()),
         error: createDispatchError('HTTP_FAILED', `HTTP ${response.status}`),
       }
     }
@@ -142,13 +157,21 @@ const attemptPost = async (target: Target, options: PostOptions): Promise<Attemp
       error: createDispatchError('HTTP_REDIRECT', `redirect refused (HTTP ${response.status})`),
     }
   } catch {
-    const timedOut = attemptController.signal.aborted
+    const deadlineExpired = options.deadline.aborted
     return {
       status: 'unknown',
       retryable: true,
       error: createDispatchError(
-        timedOut ? 'HTTP_TIMEOUT' : 'HTTP_NETWORK_ERROR',
-        timedOut ? 'HTTP dispatch timed out' : 'HTTP dispatch failed',
+        deadlineExpired
+          ? 'HTTP_DEADLINE_EXCEEDED'
+          : attemptController.signal.aborted
+            ? 'HTTP_TIMEOUT'
+            : 'HTTP_NETWORK_ERROR',
+        deadlineExpired
+          ? 'dispatch deadline exceeded'
+          : attemptController.signal.aborted
+            ? 'HTTP dispatch timed out'
+            : 'HTTP dispatch failed',
       ),
     }
   } finally {
@@ -163,21 +186,32 @@ const postChunk = async (
   options: Omit<PostOptions, 'body' | 'contentType' | 'deliveryId' | 'timestamp'> & {
     retries: number
     retryDelayMs: number
+    deadlineAt: number
   },
 ): Promise<TargetDispatchResult> => {
   const isBatch = events.length !== 1
   const body = isBatch ? serializeCloudEventBatch(events) : serializeCloudEvent(events[0]!)
   const contentType = isBatch ? CLOUDEVENTS_BATCH_JSON : CLOUDEVENTS_JSON
-  const deliveryId = `wh_${crypto.randomUUID()}`
+  let deliveryId: string | undefined
   let last: AttemptResult | undefined
   let attempts = 0
   let lastTimestamp = 0
+  const attemptOutcomes: DeliveryStatus[] = []
 
   while (attempts <= options.retries) {
     if (attempts > 0) {
-      await pause(Math.random() * options.retryDelayMs * 2 ** (attempts - 1), options.deadline)
+      await pause(
+        Math.max(
+          last?.retryAfterMs ?? 0,
+          Math.random() * options.retryDelayMs * 2 ** (attempts - 1),
+        ),
+        options.deadline,
+      )
     }
-    if (options.deadline.aborted) break
+    if (options.deadline.aborted || performance.now() >= options.deadlineAt) {
+      break
+    }
+    deliveryId ??= `wh_${crypto.randomUUID()}`
     attempts += 1
     const timestampMs = Math.max(Date.now(), lastTimestamp + 1000)
     lastTimestamp = timestampMs
@@ -189,13 +223,22 @@ const postChunk = async (
       timeoutMs: options.timeoutMs,
       deadline: options.deadline,
     })
+    attemptOutcomes.push(last.status)
     if (!last.retryable || last.status === 'accepted') break
   }
 
+  const status =
+    last?.status === 'accepted'
+      ? 'accepted'
+      : attemptOutcomes.includes('unknown')
+        ? 'unknown'
+        : (last?.status ?? 'failed')
   return {
     target: target.name,
-    deliveryId,
-    status: last?.status ?? 'failed',
+    ...(deliveryId === undefined ? {} : { deliveryId }),
+    eventIds: events.map(({ source, id }) => ({ source, id })),
+    attemptOutcomes,
+    status,
     attempts,
     ...((last?.error || !last) && {
       error:
@@ -257,6 +300,41 @@ const runBounded = async <T, R>(
 }
 
 export const http = (config: HttpDispatcherConfig): HttpDispatcher => {
+  if (
+    typeof config !== 'object' ||
+    config === null ||
+    Array.isArray(config) ||
+    ![Object.prototype, null].includes(Object.getPrototypeOf(config))
+  ) {
+    throw new TypeError('http() requires a plain configuration object')
+  }
+  const allowedConfigKeys = new Set([
+    'targets',
+    'timeoutMs',
+    'deadlineMs',
+    'retries',
+    'retryDelayMs',
+    'allowInsecure',
+    'maxEventItems',
+    'maxBodyBytes',
+  ])
+  for (const key of Reflect.ownKeys(config)) {
+    if (typeof key !== 'string' || !allowedConfigKeys.has(key)) {
+      throw new TypeError(`http() has an unsupported configuration property "${String(key)}"`)
+    }
+    const descriptor = Object.getOwnPropertyDescriptor(config, key)
+    if (!descriptor || !('value' in descriptor) || !descriptor.enumerable) {
+      throw new TypeError(
+        `http() configuration property "${key}" must be an enumerable data property`,
+      )
+    }
+  }
+  if (config.allowInsecure !== undefined && typeof config.allowInsecure !== 'boolean') {
+    throw new TypeError('http() allowInsecure must be a boolean')
+  }
+  if (!Object.hasOwn(config, 'targets') || !config.targets || typeof config.targets !== 'object') {
+    throw new TypeError('http() requires a named targets record')
+  }
   if (!Object.keys(config.targets).length) throw new Error('http dispatcher requires targets')
   const allTargets = toTargetList(config.targets).map((target) => {
     validateTarget(target.name, target, config.allowInsecure)
@@ -325,44 +403,94 @@ export const http = (config: HttpDispatcherConfig): HttpDispatcher => {
   )
   return {
     async dispatch(input: HttpDispatchInput): Promise<DispatchOutcome> {
-      const selectedNames = input.targets ? [...input.targets] : allTargets.map(({ name }) => name)
-      const unknown = selectedNames.filter((name) => !targetNames.has(name))
-      if (unknown.length) {
-        return {
-          status: 'rejected',
-          results: unknown.map((target) => ({
-            target,
-            deliveryId: `wh_${crypto.randomUUID()}`,
-            status: 'rejected' as const,
-            attempts: 0,
-            error: createDispatchError('UNKNOWN_TARGET', `unknown target "${target}"`),
-          })),
-        }
-      }
-      const selected = new Set(selectedNames)
-      const jobs = allTargets
-        .filter(({ name }) => selected.has(name))
-        .flatMap((target) => {
-          const events = input.events.filter(
-            (event) => !target.filter || matchesEventSelector(event, target.filter),
-          )
-          return chunkEvents(events, maxEventItems, maxBodyBytes).map((chunk) => ({
-            target,
-            ...chunk,
-          }))
-        })
-      if (!jobs.length) return { status: 'accepted', results: [] }
-
+      const deadlineAt = performance.now() + deadlineMs
       const deadline = new AbortController()
       const timer = setTimeout(() => deadline.abort(), deadlineMs)
       try {
+        if (input.events.length === 0) {
+          return { status: 'skipped', reason: 'empty-events', results: [] }
+        }
+        if (input.targets !== undefined && input.targets.length === 0) {
+          return { status: 'skipped', reason: 'empty-target-selection', results: [] }
+        }
+        const selectedNames = input.targets
+          ? [...new Set(input.targets)]
+          : allTargets.map(({ name }) => name)
+        const unknown = selectedNames.filter((name) => !targetNames.has(name))
+        if (unknown.length) {
+          return {
+            status: 'rejected',
+            results: unknown.map((target) => ({
+              target,
+              status: 'rejected' as const,
+              attempts: 0,
+              eventIds: input.events.map(({ source, id }) => ({ source, id })),
+              error: createDispatchError('UNKNOWN_TARGET', `unknown target "${target}"`),
+            })),
+          }
+        }
+        const selected = new Set(selectedNames)
+        const skipped: TargetDispatchResult[] = []
+        const jobs = allTargets
+          .filter(({ name }) => selected.has(name))
+          .flatMap((target): { target: Target; events: CloudEvent[]; tooLarge: boolean }[] => {
+            const events = input.events.filter(
+              (event) => !target.filter || matchesEventSelector(event, target.filter),
+            )
+            if (events.length === 0) {
+              skipped.push({
+                target: target.name,
+                status: 'skipped',
+                attempts: 0,
+                skippedReason: 'no-matching-events',
+                eventIds: [],
+              })
+              return []
+            }
+            return chunkEvents(events, maxEventItems, maxBodyBytes).map((chunk) => ({
+              target,
+              ...chunk,
+            }))
+          })
+        if (jobs.length === 0) {
+          return aggregateDispatchOutcomes(skipped, 'no-matching-targets')
+        }
+        if (performance.now() >= deadlineAt) deadline.abort()
+
+        if (deadline.signal.aborted) {
+          const expired = jobs.map(({ target, events, tooLarge }) =>
+            tooLarge
+              ? {
+                  target: target.name,
+                  status: 'failed' as const,
+                  attempts: 0,
+                  eventIds: events.map(({ source, id }) => ({ source, id })),
+                  error: createDispatchError(
+                    'HTTP_BODY_TOO_LARGE',
+                    'request body exceeds maxBodyBytes',
+                  ),
+                }
+              : {
+                  target: target.name,
+                  status: 'failed' as const,
+                  attempts: 0,
+                  eventIds: events.map(({ source, id }) => ({ source, id })),
+                  error: createDispatchError(
+                    'HTTP_DEADLINE_EXCEEDED',
+                    'dispatch deadline exceeded',
+                  ),
+                },
+          )
+          return aggregateDispatchOutcomes([...skipped, ...expired])
+        }
+
         const results = await runBounded(jobs, ({ target, events, tooLarge }) =>
           tooLarge
             ? Promise.resolve({
                 target: target.name,
-                deliveryId: `wh_${crypto.randomUUID()}`,
                 status: 'failed' as const,
                 attempts: 0,
+                eventIds: events.map(({ source, id }) => ({ source, id })),
                 error: createDispatchError(
                   'HTTP_BODY_TOO_LARGE',
                   'request body exceeds maxBodyBytes',
@@ -371,11 +499,12 @@ export const http = (config: HttpDispatcherConfig): HttpDispatcher => {
             : postChunk(target, events, {
                 timeoutMs,
                 deadline: deadline.signal,
+                deadlineAt,
                 retries,
                 retryDelayMs,
               }),
         )
-        return aggregateDispatchOutcomes(results)
+        return aggregateDispatchOutcomes([...skipped, ...results])
       } finally {
         clearTimeout(timer)
       }

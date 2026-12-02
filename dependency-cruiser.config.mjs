@@ -52,14 +52,22 @@ const config = {
       },
     },
     {
+      name: 'consumers-http-no-framework-npm',
+      severity: 'error',
+      from: { path: '^src/consumers/http/' },
+      to: {
+        dependencyTypes: ['npm'],
+        path: '(^|/)node_modules/(payload|next)(/|$)',
+      },
+    },
+    {
       name: 'producers-only-core',
       severity: 'error',
-      comment:
-        'producers may import core and their own implementation; Payload plugin may compose inline HTTP config',
+      comment: 'producers may import core and their own implementation',
       from: { path: '^src/producers/' },
       to: {
         path: '^src/',
-        pathNot: ['^src/core/', '^src/producers/', '^src/dispatchers/http/'],
+        pathNot: ['^src/core/', '^src/producers/'],
       },
     },
     {
