@@ -1,5 +1,4 @@
 import { postgresAdapter } from '@payloadcms/db-postgres'
-import { lexicalEditor } from '@payloadcms/richtext-lexical'
 import { cacheInvalidation } from '@klnap/cache-invalidation/producers/payload'
 import { http } from '@klnap/cache-invalidation/dispatchers/http'
 import { buildConfig } from 'payload'
@@ -15,7 +14,6 @@ export default buildConfig({
   secret: process.env.PAYLOAD_SECRET!,
   serverURL: process.env.NEXT_PUBLIC_SERVER_URL ?? 'http://localhost:3100',
   admin: { user: 'users', importMap: { baseDir: process.cwd() } },
-  editor: lexicalEditor(),
   localization: { locales: ['en', 'pl'], defaultLocale: 'en', fallback: true },
   db: postgresAdapter({ pool: { connectionString: process.env.DATABASE_URL! } }),
   collections: [Users, Authors, Categories, Media, Articles],

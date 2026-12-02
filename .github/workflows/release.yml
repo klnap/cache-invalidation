@@ -300,7 +300,7 @@ jobs:
   metadata:
     needs: [prepare, pack, publish]
     if: needs.prepare.outputs.mode == 'publish' && needs.publish.result == 'success'
-    uses: ./.github/workflows/release-metadata.yml
+    uses: $/.github/workflows/release-metadata.yml
     with:
       version: ${{ needs.pack.outputs.release-version }}
       source_sha: ${{ github.sha }}

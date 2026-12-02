@@ -14,7 +14,7 @@ export const Articles: CollectionConfig = {
     { name: 'title', type: 'text', required: true, localized: true },
     { name: 'slug', type: 'text', required: true, localized: true, unique: true },
     { name: 'excerpt', type: 'textarea', localized: true },
-    { name: 'body', type: 'richText', localized: true },
+    { name: 'body', type: 'textarea', localized: true },
     { name: 'author', type: 'relationship', relationTo: 'authors', required: true },
     { name: 'categories', type: 'relationship', relationTo: 'categories', hasMany: true },
     { name: 'hero', type: 'upload', relationTo: 'media' },
