@@ -165,6 +165,9 @@ export type CacheDefinition<
 > = {
   readonly tags: BuiltTags<TTags>
   readonly paths: BuiltPaths<TPaths>
+  handler(
+    options: { secret: string } & CacheInvalidationHandlerOptions,
+  ): (request: Request) => Promise<Response>
   readonly [CACHE_DEFINITION]: {
     schemas: TSchemas
     rules: Readonly<Record<string, unknown>>

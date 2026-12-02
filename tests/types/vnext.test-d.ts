@@ -1,10 +1,11 @@
-import type { CloudEvent, DispatchOutcome, Dispatcher } from '@klnap/cache-invalidation'
-import { http } from '@klnap/cache-invalidation/dispatchers/http'
 import {
-  cacheInvalidationHandler,
-  defineCache,
-  type CacheProfile,
-} from '@klnap/cache-invalidation/consumers/next'
+  createCacheInvalidationProducer,
+  type CloudEvent,
+  type DispatchOutcome,
+  type Dispatcher,
+} from '@klnap/cache-invalidation'
+import { http } from '@klnap/cache-invalidation/dispatchers/http'
+import { defineCache, type CacheProfile } from '@klnap/cache-invalidation/consumers/next'
 import * as v from 'valibot'
 
 const cacheProfile: CacheProfile = { expire: 0 }
@@ -98,7 +99,7 @@ defineCache({
   }),
 })
 
-const POST = cacheInvalidationHandler({ config: cache, secret: 'whsec_c2VjcmV0' })
+const POST = cache.handler({ secret: 'whsec_c2VjcmV0' })
 void POST
 
 const dispatcher: Dispatcher = http({
@@ -115,3 +116,8 @@ void dispatcher
 void outcome
 void event
 void cacheProfile
+
+const producer = createCacheInvalidationProducer({ source: 'urn:catalog', dispatcher })
+void producer.emit({ type: 'catalog.product.updated', data: { productId: '42' } })
+// @ts-expect-error emit() requires a domain event type.
+void producer.emit({ data: { productId: '42' } })

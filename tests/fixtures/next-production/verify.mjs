@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { readFile } from 'node:fs/promises'
 import { request as httpRequest } from 'node:http'
 import { Webhook } from 'standardwebhooks'
 
@@ -6,32 +7,56 @@ const base = `http://127.0.0.1:${process.argv[2]}`
 const request = (url, init) => fetch(url, { ...init, signal: AbortSignal.timeout(5_000) })
 const get = async (key) => (await request(`${base}/api/data?key=${key}`)).json()
 const report = async () => (await request(`${base}/reports/report`)).text()
+const nextServerPid = Number(process.argv[3])
+const readNextServerMemory = async () => {
+  if (!Number.isInteger(nextServerPid) || nextServerPid < 1) return null
+  try {
+    const status = await readFile(`/proc/${nextServerPid}/status`, 'utf8')
+    const residentKb = Number(status.match(/^VmRSS:\s+(\d+)\s+kB$/mu)?.[1])
+    const highWaterKb = Number(status.match(/^VmHWM:\s+(\d+)\s+kB$/mu)?.[1])
+    return {
+      residentBytes: Number.isFinite(residentKb) ? residentKb * 1024 : null,
+      highWaterBytes: Number.isFinite(highWaterKb) ? highWaterKb * 1024 : null,
+    }
+  } catch {
+    return null
+  }
+}
 const secret = `whsec_${Buffer.from('smoke-secret').toString('base64')}`
-const send = (key) => {
+let deliverySequence = 0
+const signedRequest = (key, previousKey = null) => {
+  const deliveryKey = `${key}-${++deliverySequence}`
   const body = JSON.stringify({
     specversion: '1.0',
-    id: `rev_${key}`,
+    id: `rev_${deliveryKey}`,
     source: 'https://cms.example/revalidation',
     type: 'payload.collection.pages',
     datacontenttype: 'application/json',
     data: {
       operation: 'update',
-      before: null,
+      before: previousKey === null ? null : { slug: previousKey },
       after: { slug: key },
     },
   })
-  const id = `wh_${key}`
+  const id = `wh_${deliveryKey}`
   const timestamp = new Date()
-  return request(`${base}/api/revalidate`, {
-    method: 'POST',
-    headers: {
-      'content-type': 'application/cloudevents+json',
-      'webhook-id': id,
-      'webhook-timestamp': String(Math.floor(timestamp.getTime() / 1000)),
-      'webhook-signature': new Webhook(secret).sign(id, timestamp, body),
+  return {
+    url: `${base}/api/revalidate`,
+    init: {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/cloudevents+json',
+        'webhook-id': id,
+        'webhook-timestamp': String(Math.floor(timestamp.getTime() / 1000)),
+        'webhook-signature': new Webhook(secret).sign(id, timestamp, body),
+      },
+      body,
     },
-    body,
-  })
+  }
+}
+const send = (key, previousKey = null) => {
+  const signed = signedRequest(key, previousKey)
+  return request(signed.url, signed.init)
 }
 
 assert.deepEqual(await get('target'), { value: 'old-target' })
@@ -107,5 +132,105 @@ const partial = await send('partial')
 assert.equal(partial.status, 500)
 assert.deepEqual(await get('target'), { value: 'new-target' })
 assert.doesNotMatch(await partial.text(), /private index failure/)
+
+// Measure a real matching Next.js rule, including signed HTTP delivery,
+// revalidateTag execution, and the next cache regeneration. The file mutation
+// is test-fixture work and is excluded from the measured interval.
+await request(`${base}/api/mutate`, { method: 'POST' })
+await request(`${base}/api/mutate`, { method: 'POST' })
+const nextSamples = []
+const handlerSamples = []
+const regenerationSamples = []
+const handlerCpuSamples = []
+const memoryBaseline = process.memoryUsage()
+let sampledRssPeak = memoryBaseline.rss
+let sampledHeapPeak = memoryBaseline.heapUsed
+let sampledExternalPeak = memoryBaseline.external
+const nextServerMemoryBaseline = await readNextServerMemory()
+let nextServerSampledRssPeak = nextServerMemoryBaseline?.residentBytes ?? null
+let nextServerKernelHighWater = nextServerMemoryBaseline?.highWaterBytes ?? null
+let expectedTarget = 'partial-target'
+for (let iteration = 0; iteration < 35; iteration += 1) {
+  await get('target')
+  await get('stale')
+  const mutation = await request(`${base}/api/mutate`, { method: 'POST' })
+  assert.equal(mutation.status, 200)
+  expectedTarget = expectedTarget === 'partial-target' ? 'new-target' : 'partial-target'
+  const signed = signedRequest('target', 'stale')
+  const started = performance.now()
+  const response = await request(signed.url, signed.init)
+  assert.equal(response.status, 200)
+  const handlerCpuUs = Number(response.headers.get('x-fixture-handler-cpu-us'))
+  assert.ok(Number.isFinite(handlerCpuUs) && handlerCpuUs >= 0, 'Next handler returned CPU timing')
+  const handlerMs = performance.now() - started
+  const regenerationStarted = performance.now()
+  const target = await get('target')
+  const stale = await get('stale')
+  assert.deepEqual(target, { value: expectedTarget })
+  assert.deepEqual(stale, { value: 'new-stale' })
+  const regenerationMs = performance.now() - regenerationStarted
+  if (iteration >= 5) {
+    handlerSamples.push(handlerMs)
+    regenerationSamples.push(regenerationMs)
+    nextSamples.push(performance.now() - started)
+    handlerCpuSamples.push(handlerCpuUs / 1000)
+  }
+  const memory = process.memoryUsage()
+  sampledRssPeak = Math.max(sampledRssPeak, memory.rss)
+  sampledHeapPeak = Math.max(sampledHeapPeak, memory.heapUsed)
+  sampledExternalPeak = Math.max(sampledExternalPeak, memory.external)
+  const nextServerMemory = await readNextServerMemory()
+  if (nextServerMemory?.residentBytes !== null && nextServerMemory?.residentBytes !== undefined) {
+    nextServerSampledRssPeak = Math.max(
+      nextServerSampledRssPeak ?? 0,
+      nextServerMemory.residentBytes,
+    )
+  }
+  if (nextServerMemory?.highWaterBytes !== null && nextServerMemory?.highWaterBytes !== undefined) {
+    nextServerKernelHighWater = Math.max(
+      nextServerKernelHighWater ?? 0,
+      nextServerMemory.highWaterBytes,
+    )
+  }
+}
+const nextSorted = [...nextSamples].sort((a, b) => a - b)
+const nextMedian = nextSorted[Math.floor(nextSorted.length / 2)]
+const nextP95 = nextSorted[Math.ceil(nextSorted.length * 0.95) - 1]
+const summarizeNextSamples = (samples) => {
+  const sorted = [...samples].sort((a, b) => a - b)
+  return {
+    medianMs: Number(sorted[Math.floor(sorted.length / 2)].toFixed(2)),
+    p95Ms: Number(sorted[Math.ceil(sorted.length * 0.95) - 1].toFixed(2)),
+  }
+}
+console.log(
+  JSON.stringify({
+    benchmark: 'next-production-matching-before-after-tag-invalidation-and-regeneration',
+    warmups: 5,
+    sampleCount: nextSamples.length,
+    medianMs: Number(nextMedian.toFixed(2)),
+    p95Ms: Number(nextP95.toFixed(2)),
+    handlerResponse: summarizeNextSamples(handlerSamples),
+    handlerCpuMs: summarizeNextSamples(handlerCpuSamples),
+    cacheReadAndRegeneration: summarizeNextSamples(regenerationSamples),
+    cyclesPerSecond: Number((1000 / nextMedian).toFixed(2)),
+    requestsPerCycle: 3,
+    signedWebhookRequests: nextSamples.length,
+    dataRequests: nextSamples.length * 2,
+    sampledPeakDeltaBytes: {
+      rss: sampledRssPeak - memoryBaseline.rss,
+      heapUsed: sampledHeapPeak - memoryBaseline.heapUsed,
+      external: sampledExternalPeak - memoryBaseline.external,
+    },
+    nextServerRss: {
+      baselineBytes: nextServerMemoryBaseline?.residentBytes ?? null,
+      sampledPeakBytes: nextServerSampledRssPeak,
+      kernelHighWaterBytes: nextServerKernelHighWater,
+      limitation: 'Linux /proc sampling of the Next.js server process; not heap usage',
+    },
+    limitation:
+      'loopback production Next.js fixture; includes receiver HTTP, signature generation/verification, matching rule planning, native tag invalidation, and two subsequent cache reads; excludes Payload and PostgreSQL',
+  }),
+)
 
 console.log('Next production cache smoke passed')

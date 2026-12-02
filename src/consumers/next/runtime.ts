@@ -1,28 +1,8 @@
 import { revalidatePath, revalidateTag } from 'next/cache.js'
-import { Webhook } from 'standardwebhooks'
-import {
-  assertLimit,
-  DEFAULT_MAX_BODY_BYTES,
-  DEFAULT_MAX_EVENTS,
-  MAX_BODY_BYTES_CEILING,
-  MAX_EVENTS_CEILING,
-} from '../../core/event-limits.js'
-import {
-  CLOUDEVENTS_BATCH_JSON,
-  CLOUDEVENTS_JSON,
-  CloudEventParseError,
-  parseCloudEvents,
-  type CloudEvent,
-} from '../../core/cloudevents.js'
-import {
-  CacheConfigurationError,
-  CacheRequestError,
-  CacheSchemaError,
-  CacheSourceError,
-} from '../../core/errors.js'
-import { validateStandardSchema } from '../../core/standard-schema.js'
-import type { Logger } from '../../core/types.js'
-import { isAbsoluteUri } from '../../core/uri.js'
+import { assertLimit } from '../../core/event-limits.js'
+import type { CloudEvent } from '../../core/cloudevents.js'
+import { CacheConfigurationError, CacheSchemaError, CacheSourceError } from '../../core/errors.js'
+import { receiveWebhook, validateWebhookReceiverConfig } from '../http/receiver.js'
 import { resourceChangeV1DataSchema } from '../../core/resource-changed-schema.js'
 import {
   CACHE_DEFINITION,
@@ -48,10 +28,8 @@ type Result = {
   error?: { code: string; message: string }
 }
 
-class SourceAuthorizationError extends Error {}
-
 const logErrorSafely = (
-  logger: Logger | undefined,
+  logger: CacheInvalidationHandlerOptions['logger'],
   context: Record<string, unknown>,
   message: string,
 ): void => {
@@ -67,62 +45,6 @@ const withEventData = (event: CloudEvent, data: unknown): CloudEvent => {
   return { ...attributes, data } as CloudEvent
 }
 
-const readRawBody = async (
-  request: Request,
-  maxBytes: number,
-  timeoutMs: number,
-): Promise<Uint8Array> => {
-  const declared = request.headers.get('content-length')
-  if (declared && Number(declared) > maxBytes) throw new CacheSourceError('Request body too large')
-  if (!request.body) return new Uint8Array()
-  const reader = request.body.getReader()
-  const chunks: Uint8Array[] = []
-  let size = 0
-  let timeout: ReturnType<typeof setTimeout>
-  let timedOut = false
-  let rejectTimeout: (error: Error) => void = () => {}
-  const timeoutPromise = new Promise<never>((_, reject) => {
-    rejectTimeout = reject
-  })
-  timeout = setTimeout(() => {
-    timedOut = true
-    rejectTimeout(new CacheSourceError('Request body timed out'))
-    void reader.cancel().catch(() => undefined)
-  }, timeoutMs)
-  try {
-    while (true) {
-      const next = await Promise.race([reader.read(), timeoutPromise])
-      if (next.done) break
-      size += next.value.byteLength
-      if (size > maxBytes) {
-        void reader.cancel().catch(() => undefined)
-        throw new CacheSourceError('Request body too large')
-      }
-      chunks.push(next.value)
-    }
-  } finally {
-    clearTimeout(timeout!)
-    if (!timedOut) reader.releaseLock()
-  }
-  const body = new Uint8Array(size)
-  let offset = 0
-  for (const chunk of chunks) {
-    body.set(chunk, offset)
-    offset += chunk.byteLength
-  }
-  return body
-}
-
-const json = (value: unknown): string => {
-  if (Array.isArray(value)) return `[${value.map(json).join(',')}]`
-  if (typeof value === 'object' && value !== null && !Array.isArray(value))
-    return `{${Object.keys(value)
-      .sort()
-      .map((key) => `${JSON.stringify(key)}:${json(Reflect.get(value, key))}`)
-      .join(',')}}`
-  return JSON.stringify(value)
-}
-
 const response = (status: number, body: unknown, requestId: string): Response =>
   new Response(JSON.stringify(body), {
     status,
@@ -130,30 +52,16 @@ const response = (status: number, body: unknown, requestId: string): Response =>
   })
 
 const errorStatus = (error: unknown): number =>
-  error instanceof CacheRequestError
-    ? 401
-    : error instanceof SourceAuthorizationError
-      ? 403
-      : error instanceof CloudEventParseError
-        ? 400
-        : error instanceof CacheSourceError
-          ? error.message === 'Request body timed out'
-            ? 408
-            : error.message === 'Request body too large' || error.message.startsWith('Too many')
-              ? 413
-              : 400
-          : error instanceof CacheSchemaError || error instanceof CacheConfigurationError
-            ? 400
-            : 500
+  error instanceof CacheSchemaError || error instanceof CacheConfigurationError
+    ? 400
+    : error instanceof CacheSourceError
+      ? error.message.startsWith('Too many')
+        ? 413
+        : 400
+      : 500
 
-const publicError = (status: number): string => {
-  if (status === 401) return 'Unauthorized'
-  if (status === 403) return 'Event source not allowed'
-  if (status === 408) return 'Request timed out'
-  if (status === 413) return 'Request limit exceeded'
-  if (status >= 500) return 'Internal server error'
-  return 'Invalid request'
-}
+const publicError = (status: number): string =>
+  status >= 500 ? 'Internal server error' : 'Invalid request'
 
 export const createCacheInvalidationPostHandler = <
   TTags extends import('./host-types.js').TagDeclarations,
@@ -166,8 +74,6 @@ export const createCacheInvalidationPostHandler = <
     secret: string
   } & CacheInvalidationHandlerOptions,
 ): ((request: Request) => Promise<Response>) => {
-  if (typeof input.secret !== 'string' || input.secret.length === 0)
-    throw new CacheConfigurationError('A non-empty webhook secret is required')
   const state = input.config[CACHE_DEFINITION]
   const config: RuntimeConfig = {
     tags: state.tagReferences,
@@ -179,86 +85,34 @@ export const createCacheInvalidationPostHandler = <
     profile: state.profile,
     execute: state.execute,
   }
-  const allowedSources =
-    input.allowedSources === undefined ? undefined : Object.freeze([...input.allowedSources])
-  if (allowedSources?.some((source) => !isAbsoluteUri(source)))
-    throw new CacheConfigurationError('allowedSources must contain absolute URIs')
-  const maxBodyBytes = assertLimit(
-    'maxBodyBytes',
-    input.maxBodyBytes ?? DEFAULT_MAX_BODY_BYTES,
-    MAX_BODY_BYTES_CEILING,
-  )
-  const bodyTimeoutMs = assertLimit('bodyTimeoutMs', input.bodyTimeoutMs ?? 15_000, 60_000)
-  const maxEvents = assertLimit(
-    'maxEvents',
-    input.maxEvents ?? DEFAULT_MAX_EVENTS,
-    MAX_EVENTS_CEILING,
-  )
+  const receiverConfig = validateWebhookReceiverConfig({
+    secret: input.secret,
+    allowedSources: input.allowedSources,
+    schemas: state.schemas,
+    maxBodyBytes: input.maxBodyBytes,
+    bodyTimeoutMs: input.bodyTimeoutMs,
+    maxEvents: input.maxEvents,
+    logger: input.logger,
+  })
   const maxOperations = assertLimit('maxOperations', input.maxOperations ?? 1000, 10_000)
   const executionTimeoutMs = assertLimit(
     'executionTimeoutMs',
     input.executionTimeoutMs ?? 15_000,
     60_000,
   )
-  const webhook = new Webhook(input.secret)
   const POST = async (request: Request): Promise<Response> => {
-    const requestId = crypto.randomUUID()
-    if (request.method !== 'POST') return response(405, { error: 'Method not allowed' }, requestId)
-    const contentType = request.headers.get('content-type') ?? ''
-    const mediaType = contentType.split(';', 1)[0]!.trim().toLowerCase()
-    if (mediaType !== CLOUDEVENTS_JSON && mediaType !== CLOUDEVENTS_BATCH_JSON)
-      return response(415, { error: 'Unsupported content type' }, requestId)
-    let webhookId = ''
+    const received = await receiveWebhook(request, receiverConfig, 'preserve')
+    if (!received.ok) return received.response
+    const { requestId, webhookId, events } = received.value
     try {
-      const body = await readRawBody(request, maxBodyBytes, bodyTimeoutMs)
-      const id = request.headers.get('webhook-id') ?? ''
-      const timestamp = request.headers.get('webhook-timestamp') ?? ''
-      const signature = request.headers.get('webhook-signature') ?? ''
-      if (!id || !/^\d+$/.test(timestamp) || !signature)
-        throw new CacheRequestError('Invalid webhook headers')
-      try {
-        webhook.verify(
-          body,
-          { 'webhook-id': id, 'webhook-timestamp': timestamp, 'webhook-signature': signature },
-          { jsonParse: false },
-        )
-      } catch {
-        throw new CacheRequestError('Invalid webhook signature or timestamp')
-      }
-      webhookId = id
-      let parsed: unknown
-      try {
-        parsed = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(body))
-      } catch {
-        throw new CacheSchemaError('Invalid JSON')
-      }
-      if (
-        mediaType === CLOUDEVENTS_BATCH_JSON &&
-        Array.isArray(parsed) &&
-        parsed.length > maxEvents
-      )
-        throw new CacheSourceError(`Too many events (max ${maxEvents})`)
-      const events = parseCloudEvents(parsed, contentType)
-      const unique = new Map<string, CloudEvent>()
-      for (const event of events) {
-        if (allowedSources && !allowedSources.includes(event.source))
-          throw new SourceAuthorizationError('Disallowed event source')
-        const key = `${event.source}\0${event.id}`
-        const previous = unique.get(key)
-        if (previous && json(previous) !== json(event))
-          throw new CacheSchemaError('Conflicting CloudEvents share the same source and id')
-        if (!previous) unique.set(key, event)
-      }
       const plans: Plan[] = []
       const ignored: string[] = []
       const operationBudget: OperationBudget = { limit: maxOperations, used: 0 }
-      for (let event of unique.values()) {
+      for (let event of events) {
         const hasRule = Object.hasOwn(config.rules, event.type)
         const knownSchema = Object.hasOwn(config.schemas, event.type)
           ? config.schemas[event.type]
           : undefined
-        if (knownSchema && knownSchema !== resourceChangeV1DataSchema)
-          event = withEventData(event, await validateStandardSchema(knownSchema, event.data))
         const isResourceChange =
           isPayloadResourceChangeType(event.type) || knownSchema === resourceChangeV1DataSchema
         const change = isResourceChange ? await validateChange(event.data) : undefined
