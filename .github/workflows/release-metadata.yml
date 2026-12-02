@@ -126,9 +126,11 @@ jobs:
           npm audit signatures --prefix "$install_dir" --json --include-attestations > "$NPM_SIGNATURE_REPORT"
           node scripts/verify-npm-provenance.mjs
 
-      - name: Create or verify release tag after registry and provenance checks
+      - name: Create or verify GitHub Release and tag after npm verification
         env:
           GH_TOKEN: ${{ github.token }}
+          GITHUB_API_URL: ${{ github.api_url }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
           RELEASE_VERSION: ${{ inputs.version }}
           RELEASE_SOURCE_SHA: ${{ inputs.source_sha }}
         run: |
@@ -136,55 +138,63 @@ jobs:
           const version = process.env.RELEASE_VERSION
           const sourceSha = process.env.RELEASE_SOURCE_SHA
           const tag = `cache-invalidation-v${version}`
-          const api = `${process.env.GITHUB_API_URL}/repos/${process.env.GITHUB_REPOSITORY}/git`
-          const headers = { authorization: `Bearer ${process.env.GH_TOKEN}`, accept: 'application/vnd.github+json', 'x-github-api-version': '2022-11-28', 'content-type': 'application/json' }
-          const existingResponse = await fetch(`${api}/ref/tags/${tag}`, { headers })
-          if (existingResponse.ok) {
-            const ref = await existingResponse.json()
-            const object = ref.object.type === 'tag'
-              ? await fetch(`${api}/tags/${ref.object.sha}`, { headers }).then((response) => response.json()).then((value) => value.object)
-              : ref.object
-            if (object.type !== 'commit' || object.sha !== sourceSha) throw new Error(`Existing tag ${tag} points to another commit; refusing to move it.`)
-          } else if (existingResponse.status === 404) {
-            const tagResponse = await fetch(`${api}/tags`, {
+          const api = `${process.env.GITHUB_API_URL}/repos/${process.env.GITHUB_REPOSITORY}`
+          const headers = {
+            authorization: `Bearer ${process.env.GH_TOKEN}`,
+            accept: 'application/vnd.github+json',
+            'x-github-api-version': '2022-11-28',
+            'content-type': 'application/json',
+          }
+          const request = async (url, init) => {
+            const response = await fetch(url, { headers, ...init })
+            const body = await response.text()
+            let value
+            try { value = body ? JSON.parse(body) : undefined } catch { value = body }
+            return { response, value }
+          }
+          const fail = (operation, result) => {
+            throw new Error(`GitHub ${operation} failed: HTTP ${result.response.status}: ${JSON.stringify(result.value).slice(0, 1000)}`)
+          }
+          const resolveTagCommit = async () => {
+            const ref = await request(`${api}/git/ref/tags/${tag}`)
+            if (ref.response.status === 404) return undefined
+            if (!ref.response.ok) fail(`tag lookup for ${tag}`, ref)
+            if (ref.value.object.type === 'commit') return ref.value.object.sha
+            if (ref.value.object.type !== 'tag') throw new Error(`Unexpected object type for ${tag}: ${ref.value.object.type}`)
+            const annotated = await request(`${api}/git/tags/${ref.value.object.sha}`)
+            if (!annotated.response.ok) fail(`annotated tag lookup for ${tag}`, annotated)
+            if (annotated.value.object.type !== 'commit') throw new Error(`Tag ${tag} does not point directly to a commit.`)
+            return annotated.value.object.sha
+          }
+
+          const tagCommit = await resolveTagCommit()
+          if (tagCommit && tagCommit !== sourceSha) throw new Error(`Existing tag ${tag} points to ${tagCommit}, not the verified source commit; refusing to move it.`)
+
+          const existing = await request(`${api}/releases/tags/${tag}`)
+          if (existing.response.status === 404) {
+            const created = await request(`${api}/releases`, {
               method: 'POST',
-              headers,
               body: JSON.stringify({
-                tag,
-                message: `@klnap/cache-invalidation@${version}`,
-                object: sourceSha,
-                type: 'commit',
-                tagger: { name: 'github-actions[bot]', email: '41898282+github-actions[bot]@users.noreply.github.com', date: new Date().toISOString() },
+                tag_name: tag,
+                target_commitish: sourceSha,
+                name: `@klnap/cache-invalidation ${version}`,
+                generate_release_notes: true,
+                draft: false,
+                prerelease: false,
+                make_latest: 'true',
               }),
             })
-            if (!tagResponse.ok) {
-              const details = (await tagResponse.text()).slice(0, 1000)
-              throw new Error(`GitHub could not create tag object: HTTP ${tagResponse.status}: ${details}`)
-            }
-            const tagObject = await tagResponse.json()
-            const refResponse = await fetch(`${api}/refs`, {
-              method: 'POST',
-              headers,
-              body: JSON.stringify({ ref: `refs/tags/${tag}`, sha: tagObject.sha }),
-            })
-            if (!refResponse.ok) {
-              const details = (await refResponse.text()).slice(0, 1000)
-              throw new Error(`GitHub could not create release tag: HTTP ${refResponse.status}: ${details}`)
-            }
-          } else {
-            throw new Error(`GitHub tag lookup failed: HTTP ${existingResponse.status}`)
+            if (!created.response.ok) fail(`release creation for ${tag}`, created)
+          } else if (!existing.response.ok) {
+            fail(`release lookup for ${tag}`, existing)
           }
-          NODE
 
-      - name: Create or verify GitHub Release after npm publication
-        env:
-          GH_TOKEN: ${{ github.token }}
-          TAG: cache-invalidation-v${{ inputs.version }}
-          RELEASE_VERSION: ${{ inputs.version }}
-        run: |
-          if gh release view "$TAG" >/dev/null 2>&1; then
-            echo "GitHub Release $TAG already exists; no release metadata was changed."
-          else
-            gh release create "$TAG" --verify-tag --generate-notes --title "@klnap/cache-invalidation $RELEASE_VERSION"
-          fi
-          gh api "repos/$GITHUB_REPOSITORY/releases/tags/$TAG" | node --input-type=module -e "let body=''; process.stdin.on('data', (chunk) => body += chunk).on('end', () => { const release=JSON.parse(body); if (release.tag_name !== process.env.TAG || release.draft || release.prerelease || release.immutable !== true) throw new Error('GitHub Release must be published and immutable.') })"
+          const resolvedCommit = await resolveTagCommit()
+          if (resolvedCommit !== sourceSha) throw new Error(`Release tag ${tag} resolves to ${resolvedCommit ?? 'no commit'}, not the verified source commit.`)
+          const release = await request(`${api}/releases/tags/${tag}`)
+          if (!release.response.ok) fail(`release verification for ${tag}`, release)
+          if (release.value.tag_name !== tag || release.value.draft || release.value.prerelease || release.value.immutable !== true) {
+            throw new Error(`GitHub Release ${tag} must be published, non-prerelease, and immutable.`)
+          }
+          console.log(`Verified immutable GitHub Release ${tag} at ${sourceSha}.`)
+          NODE
