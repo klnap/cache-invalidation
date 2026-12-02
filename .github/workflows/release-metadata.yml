@@ -52,6 +52,20 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
+      # Node 22's bundled npm 10 verifies signatures but does not emit the
+      # attestationBundles report consumed by verify-npm-provenance.mjs.
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24.22.3
+          package-manager-cache: false
+
+      - name: Check npm attestation report support
+        run: |
+          node --version
+          npm_version="$(npm --version)"
+          printf 'npm %s\n' "$npm_version"
+          node -e 'if (Number(process.argv[1].split(".")[0]) < 11) throw new Error("npm 11 or newer is required for verified attestation bundles.")' "$npm_version"
+
       - name: Verify published npm package and source commit
         id: verify-published
         env:
