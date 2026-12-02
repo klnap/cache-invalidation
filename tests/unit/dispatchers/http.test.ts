@@ -1,10 +1,11 @@
-import { afterEach, describe, expect, it, mock } from 'bun:test'
+import { afterEach, beforeEach, describe, expect, it, mock } from 'bun:test'
 import { createHmac } from 'node:crypto'
 import { Webhook } from 'standardwebhooks'
 import { http } from '../../../src/dispatchers/http/index.ts'
 import type { CloudEvent } from '../../../src/core/cloudevents.ts'
 
 const secret = `whsec_${Buffer.from('test-secret').toString('base64')}`
+const originalFetch = globalThis.fetch
 const event = (
   id: string,
   operation = 'update',
@@ -21,7 +22,15 @@ const event = (
   },
 })
 
-afterEach(() => mock.restore())
+beforeEach(() => {
+  mock.restore()
+  globalThis.fetch = originalFetch
+})
+
+afterEach(() => {
+  mock.restore()
+  globalThis.fetch = originalFetch
+})
 
 describe('http dispatcher', () => {
   it('signs one event using Standard Webhooks headers and raw JSON bytes', async () => {

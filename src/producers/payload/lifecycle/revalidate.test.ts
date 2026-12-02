@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, mock } from 'bun:test'
+import { afterEach, beforeEach, describe, expect, it, mock } from 'bun:test'
 
 import { deferCacheInvalidationUntilCommit } from './deferred.ts'
 import {
@@ -21,6 +21,8 @@ import {
   createCaptureGlobalPublicBeforeChange,
   snapshotKey,
 } from './public-snapshots.ts'
+
+const originalFetch = globalThis.fetch
 
 const seedPublicBefore = (args: RevalidateArgs) => {
   const extended = args as RevalidateArgs & {
@@ -399,6 +401,12 @@ describe('skip rules', () => {
 describe('revalidate', () => {
   beforeEach(() => {
     mock.restore()
+    globalThis.fetch = originalFetch
+  })
+
+  afterEach(() => {
+    mock.restore()
+    globalThis.fetch = originalFetch
   })
 
   const createTestRevalidate = async (targets: Array<{ url: string; secret: string }>) => {
