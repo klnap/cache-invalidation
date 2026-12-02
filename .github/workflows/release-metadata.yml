@@ -157,14 +157,20 @@ jobs:
                 tagger: { name: 'github-actions[bot]', email: '41898282+github-actions[bot]@users.noreply.github.com', date: new Date().toISOString() },
               }),
             })
-            if (!tagResponse.ok) throw new Error(`GitHub could not create tag object: HTTP ${tagResponse.status}`)
+            if (!tagResponse.ok) {
+              const details = (await tagResponse.text()).slice(0, 1000)
+              throw new Error(`GitHub could not create tag object: HTTP ${tagResponse.status}: ${details}`)
+            }
             const tagObject = await tagResponse.json()
             const refResponse = await fetch(`${api}/refs`, {
               method: 'POST',
               headers,
               body: JSON.stringify({ ref: `refs/tags/${tag}`, sha: tagObject.sha }),
             })
-            if (!refResponse.ok) throw new Error(`GitHub could not create release tag: HTTP ${refResponse.status}`)
+            if (!refResponse.ok) {
+              const details = (await refResponse.text()).slice(0, 1000)
+              throw new Error(`GitHub could not create release tag: HTTP ${refResponse.status}: ${details}`)
+            }
           } else {
             throw new Error(`GitHub tag lookup failed: HTTP ${existingResponse.status}`)
           }
