@@ -17,6 +17,16 @@
 
 The renamed package has an independent version history. The npm registry records `0.0.0-stage`, `0.0.0`, `0.1.0` and `0.2.0`; the first normal release was `0.1.0`. The changes under `Unreleased` above are not part of the published `0.2.0` release.
 
+## 0.3.0
+
+### Minor Changes
+
+- 02e1bef: Add framework-independent producer and HTTP receiver APIs. Payload integrations now require explicit `Dispatcher` composition and do not use implicit fallback dispatchers; Next.js handlers are created with `cache.handler()`, and intentional no-delivery outcomes use `skipped`. Remove the Orderable-specific integration. Also retry HTTP 408 responses and honor valid `Retry-After` hints within the configured dispatch deadline.
+
+### Patch Changes
+
+- 02e1bef: Remove Valibot from runtime dependencies by implementing the built-in Resource Change V1 Standard Schema directly.
+
 ## 0.2.0 — published 2026-11-29
 
 ### Minor Changes
