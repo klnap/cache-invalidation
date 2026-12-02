@@ -58,7 +58,7 @@ export const verifyNpmProvenanceIdentity = (
   if (statement?.predicateType !== SLSA_PROVENANCE_V1) {
     fail('signed statement predicate type does not match SLSA provenance v1')
   }
-  const subjectName = `pkg:npm/${name.replace('@', '%40')}@${version}`
+  const subjectName = `pkg:npm/${name.replaceAll('@', '%40')}@${version}`
   const subject = Array.isArray(statement?.subject)
     ? statement.subject.find((item) => item?.name === subjectName)
     : undefined
