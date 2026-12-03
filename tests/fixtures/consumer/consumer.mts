@@ -3,7 +3,10 @@ import { createCacheInvalidationProducer } from '@klnap/cache-invalidation'
 import { createWebhookHandler } from '@klnap/cache-invalidation/consumers/http'
 import { resourceChangeV1DataSchema } from '@klnap/cache-invalidation'
 import { http } from '@klnap/cache-invalidation/dispatchers/http'
-import { defineCache } from '@klnap/cache-invalidation/consumers/next'
+import {
+  createCacheInvalidationHandler,
+  defineCache,
+} from '@klnap/cache-invalidation/consumers/next'
 import { cacheInvalidation } from '@klnap/cache-invalidation/producers/payload'
 import type { CollectionConfig, GlobalConfig } from 'payload'
 import * as v from 'valibot'
@@ -19,13 +22,13 @@ const cache = defineCache({
     products: { detail: 'product:[id]' },
   },
   paths: { pages: { detail: '/[locale]/pages/[slug]', all: ['/[locale]/pages/[slug]', 'page'] } },
-  rules: ({ tags, paths, rule }) => ({
+  rules: ({ tags, paths }) => ({
     payload: {
       content: {
-        'payload.collection.pages': rule({
+        'payload.collection.pages': {
           tags: [tags.pages.detail, ['hours', [tags.pages.list]]],
           paths: [paths.pages.detail],
-        }),
+        },
       },
     },
     'com.example.inventory.updated': ({ data }) => ({
@@ -41,7 +44,8 @@ const cache = defineCache({
   },
 })
 
-const POST = cache.handler({
+const POST = createCacheInvalidationHandler({
+  config: cache.config,
   secret: 'whsec_c2VjcmV0',
   allowedSources: ['https://cms.example.com', 'https://index.example.com'],
 })

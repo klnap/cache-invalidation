@@ -15,7 +15,6 @@ export type SchemaOutput<TSchema> =
   TSchema extends StandardSchemaV1<unknown, infer TOutput> ? TOutput : never
 export type CacheProfile = NonNullable<Parameters<typeof import('next/cache.js').revalidateTag>[1]>
 export const RULE_EVENT_TYPE: unique symbol = Symbol('cache-invalidation/ruleEventType')
-export const RULE_DESCRIPTOR: unique symbol = Symbol('cache-invalidation/ruleDescriptor')
 
 type NonEmpty<T> = readonly [T, ...T[]]
 type RecursiveLeaves<T> = T extends (...args: never[]) => string
@@ -34,9 +33,6 @@ type TagRuleEntry<TTags extends TagDeclarations> =
   | string
   | readonly [CacheProfile, NonEmpty<TagLeaves<TTags>>]
 type PathRuleEntry<TPaths extends PathDeclarations> = PathLeaves<TPaths> | string
-type RuleOperation<TTags extends TagDeclarations, TPaths extends PathDeclarations> =
-  | TagRuleEntry<TTags>
-  | PathRuleEntry<TPaths>
 
 type RuleDescriptorWithTags<TTags extends TagDeclarations, TPaths extends PathDeclarations> = {
   tags: NonEmpty<TagRuleEntry<TTags>>
@@ -50,13 +46,6 @@ export type CacheRuleDescriptor<
   TTags extends TagDeclarations = Record<never, never>,
   TPaths extends PathDeclarations = Record<never, never>,
 > = RuleDescriptorWithTags<TTags, TPaths> | RuleDescriptorWithPaths<TTags, TPaths>
-export type MarkedCacheRuleDescriptor<
-  TTags extends TagDeclarations = Record<never, never>,
-  TPaths extends PathDeclarations = Record<never, never>,
-> = CacheRuleDescriptor<TTags, TPaths> & {
-  readonly [RULE_DESCRIPTOR]: true
-}
-
 export type CacheInvalidationRuleResult<
   TTags extends TagDeclarations,
   TPaths extends PathDeclarations,
@@ -109,17 +98,28 @@ type BoundRuleNode<
 > = Resolver<SchemaData<TSchemas>, TTags, TPaths, TLayer> & {
   readonly [RULE_EVENT_TYPE]: string
 }
+type RuleGroup<
+  TSchemas extends SchemaMap,
+  TTags extends TagDeclarations,
+  TPaths extends PathDeclarations,
+  TLayer extends string,
+> = {
+  readonly [key: string]: RuleNode<TSchemas, TTags, TPaths, TLayer> | undefined
+  readonly tags?: Exclude<RuleNode<TSchemas, TTags, TPaths, TLayer>, readonly unknown[]>
+  readonly paths?: Exclude<RuleNode<TSchemas, TTags, TPaths, TLayer>, readonly unknown[]>
+  readonly operations?: Exclude<RuleNode<TSchemas, TTags, TPaths, TLayer>, readonly unknown[]>
+}
 type RuleNode<
   TSchemas extends SchemaMap,
   TTags extends TagDeclarations,
   TPaths extends PathDeclarations,
   TLayer extends string,
 > =
-  | readonly RuleOperation<TTags, TPaths>[]
-  | MarkedCacheRuleDescriptor<TTags, TPaths>
+  | readonly TagRuleEntry<TTags>[]
+  | CacheRuleDescriptor<TTags, TPaths>
   | Resolver<SchemaData<TSchemas>, TTags, TPaths, TLayer>
   | BoundRuleNode<TSchemas, TTags, TPaths, TLayer>
-  | { readonly [key: string]: RuleNode<TSchemas, TTags, TPaths, TLayer> }
+  | RuleGroup<TSchemas, TTags, TPaths, TLayer>
 
 export type CacheInvalidationHandlerOptions = {
   allowedSources?: readonly string[]
@@ -146,9 +146,6 @@ export type DefineCacheInput<
   rules: (helpers: {
     tags: BuiltTags<TTags>
     paths: BuiltPaths<TPaths>
-    rule: (
-      descriptor: CacheRuleDescriptor<TTags, TPaths>,
-    ) => MarkedCacheRuleDescriptor<TTags, TPaths>
     on: <TType extends keyof TSchemas & string>(
       type: TType,
       resolve: Resolver<SchemaOutput<TSchemas[TType]>, TTags, TPaths, keyof TExecutors & string>,
@@ -163,16 +160,24 @@ export type CacheDefinition<
   TSchemas extends SchemaMap,
   TExecutors extends ExecutorMap,
 > = {
+  readonly config: CacheHandlerConfig<TTags, TPaths, TSchemas, TExecutors>
   readonly tags: BuiltTags<TTags>
   readonly paths: BuiltPaths<TPaths>
-  handler(
-    options: { secret: string } & CacheInvalidationHandlerOptions,
-  ): (request: Request) => Promise<Response>
+}
+
+export type CacheHandlerConfig<
+  TTags extends TagDeclarations,
+  TPaths extends PathDeclarations,
+  TSchemas extends SchemaMap,
+  TExecutors extends ExecutorMap,
+> = {
   readonly [CACHE_DEFINITION]: {
     schemas: TSchemas
     rules: Readonly<Record<string, unknown>>
     profile?: CacheProfile
     execute?: TExecutors
+    tagHelpers: BuiltTags<TTags>
+    pathHelpers: BuiltPaths<TPaths>
     tagReferences: Readonly<Record<string, (...args: never[]) => string>>
     pathReferences: Readonly<Record<string, (...args: never[]) => string>>
   }

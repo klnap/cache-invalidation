@@ -29,7 +29,9 @@
     "src/**/*.ts",
     "src/**/*.tsx",
     ".next-production/types/**/*.ts",
-    ".next-production/dev/types/**/*.ts"
+    ".next-production/dev/types/**/*.ts",
+    ".next-cache-invalidation-acceptance-0-4-0/types/**/*.ts",
+    ".next-cache-invalidation-acceptance-0-4-0/dev/types/**/*.ts"
   ],
   "exclude": ["node_modules"]
 }

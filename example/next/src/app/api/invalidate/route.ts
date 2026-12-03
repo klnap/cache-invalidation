@@ -1,5 +1,6 @@
 import { cache } from '@/cache'
 import { setDiagnostic } from '@/diagnostics'
+import { createCacheInvalidationHandler } from '@klnap/cache-invalidation/consumers/next'
 
 const logs: Array<{ at: string; level: string; message: string; entry: Record<string, unknown> }> =
   []
@@ -12,7 +13,8 @@ const record = (level: string) => (entry: Record<string, unknown>, message: stri
   )
 }
 
-const handler = cache.handler({
+const handler = createCacheInvalidationHandler({
+  config: cache.config,
   secret: process.env.CACHE_INVALIDATION_SECRET!,
   allowedSources: ['https://cache-invalidation-playground.local/payload'],
   logger: {

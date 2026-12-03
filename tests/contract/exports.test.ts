@@ -1,5 +1,9 @@
 import { describe, expect, it } from 'bun:test'
 import { readFile } from 'node:fs/promises'
+import {
+  createCacheInvalidationHandler,
+  defineCache,
+} from '@klnap/cache-invalidation/consumers/next'
 
 const publicExports = {
   '.': [
@@ -27,7 +31,7 @@ const publicExports = {
     'deferCacheInvalidationUntilCommit',
     'cacheInvalidation',
   ],
-  './consumers/next': ['defineCache'],
+  './consumers/next': ['createCacheInvalidationHandler', 'defineCache'],
   './consumers/http': ['createWebhookHandler'],
   './dispatchers': ['http'],
   './dispatchers/http': ['http'],
@@ -53,6 +57,18 @@ describe('package export subpaths', () => {
         expect(mod).not.toHaveProperty('cacheInvalidationHandler')
         expect(mod).not.toHaveProperty('revalidationHandler')
         expect(mod).not.toHaveProperty('defineRevalidation')
+        const cache = defineCache({
+          tags: { pages: 'pages' },
+          rules: ({ tags }) => ({ 'payload.collection.pages': [tags.pages] }),
+        })
+        expect(Object.keys(cache)).toEqual(['config', 'tags', 'paths'])
+        expect(cache).not.toHaveProperty('handler')
+        expect(
+          typeof createCacheInvalidationHandler({
+            config: cache.config,
+            secret: 'whsec_c2VjcmV0',
+          }),
+        ).toBe('function')
       }
       if (subpath === './producers/payload') {
         expect(mod).not.toHaveProperty('revalidation')

@@ -7,7 +7,7 @@ pack_work=''
 if [[ -n "${1:-}" ]]; then
   tarball="$(realpath "$1")"
 else
-  pack_work="$(mktemp -d)"
+  pack_work="$(mktemp -d "${TMPDIR:-/tmp}/cache-invalidation-pack.XXXXXX")"
   (cd "$repo_root" && npm pack --pack-destination "$pack_work" --silent >/dev/null)
   tarball="$pack_work/$(node -p "require('$repo_root/package.json').name.replace('@','').replace('/','-')")-$(node -p "require('$repo_root/package.json').version").tgz"
 fi
@@ -15,7 +15,7 @@ next_version="${NEXT_VERSION:-$(node -e 'console.log(require(process.argv[1]).de
 payload_version="$(node -e 'console.log(require(process.argv[1]).devDependencies.payload)' "$repo_root/package.json")"
 sqlite_version="$(node -e "console.log(require(process.argv[1]).devDependencies['@payloadcms/db-sqlite'])" "$repo_root/package.json")"
 valibot_version="$(node -e "console.log(require(process.argv[1]).devDependencies.valibot)" "$repo_root/package.json")"
-work="$(mktemp -d)"
+work="$(mktemp -d "${TMPDIR:-/tmp}/cache-invalidation-consumer.XXXXXX")"
 next_pid=''
 export NODE_ENV=test
 cleanup() {
@@ -206,7 +206,11 @@ JSON
 npm install --no-audit --no-fund \
   "$tarball" "next@$next_version" react@19.3.1 react-dom@19.3.1 >/dev/null
 cat > next-only.mts <<'TS'
-import { defineCache, type CacheProfile } from '@klnap/cache-invalidation/consumers/next'
+import {
+  createCacheInvalidationHandler,
+  defineCache,
+  type CacheProfile,
+} from '@klnap/cache-invalidation/consumers/next'
 import type { NextConfig } from 'next'
 
 const cacheProfile: CacheProfile = { expire: 0 }
@@ -218,20 +222,29 @@ const cache = defineCache({
   tags: { pages: 'pages' },
   rules: ({ tags }) => ({ 'payload.collection.pages': [tags.pages] }),
 })
-const handler = cache.handler({ secret: 'whsec_c2VjcmV0' })
+const handler = createCacheInvalidationHandler({
+  config: cache.config,
+  secret: 'whsec_c2VjcmV0',
+})
 void cacheProfile
 void nextConfig
 void handler
 TS
 cat > next-only.mjs <<'JS'
 import assert from 'node:assert/strict'
-import { defineCache } from '@klnap/cache-invalidation/consumers/next'
+import {
+  createCacheInvalidationHandler,
+  defineCache,
+} from '@klnap/cache-invalidation/consumers/next'
 
 const cache = defineCache({
   tags: { pages: 'pages' },
   rules: ({ tags }) => ({ 'payload.collection.pages': [tags.pages] }),
 })
-const handler = cache.handler({ secret: 'whsec_c2VjcmV0' })
+const handler = createCacheInvalidationHandler({
+  config: cache.config,
+  secret: 'whsec_c2VjcmV0',
+})
 assert.equal(typeof handler, 'function')
 assert.equal(await import('payload').then(() => true, () => false), false)
 console.log('Next-only isolation OK')
@@ -260,6 +273,8 @@ npm install --no-audit --no-fund \
   "$tarball" "payload@$payload_version" "@payloadcms/db-sqlite@$sqlite_version" "next@$next_version" "valibot@$valibot_version" \
   react@19.3.1 react-dom@19.3.1 graphql@16.15.0 >/dev/null
 cp "$repo_root/tests/fixtures/consumer/consumer.mts" "$work/consumer.mts"
+cp "$repo_root/tests/fixtures/consumer/next-cache.mts" "$work/next-cache.mts"
+cp "$repo_root/tests/fixtures/consumer/next-handler.mts" "$work/next-handler.mts"
 cp "$repo_root/tests/fixtures/consumer/runtime.mjs" "$work/runtime.mjs"
 cat > "$work/consumer-tsconfig.json" <<'JSON'
 {
@@ -272,14 +287,17 @@ cat > "$work/consumer-tsconfig.json" <<'JSON'
     "skipLibCheck": true,
     "types": []
   },
-  "include": ["consumer.mts"]
+  "include": ["consumer.mts", "next-cache.mts", "next-handler.mts"]
 }
 JSON
 "$repo_root/node_modules/.bin/tsc" --project "$work/consumer-tsconfig.json"
 node "$work/runtime.mjs"
 cat > smoke.mjs <<'JS'
 import assert from 'node:assert/strict'
-import { defineCache } from '@klnap/cache-invalidation/consumers/next'
+import {
+  createCacheInvalidationHandler,
+  defineCache,
+} from '@klnap/cache-invalidation/consumers/next'
 import { http } from '@klnap/cache-invalidation/dispatchers/http'
 import { cacheInvalidation } from '@klnap/cache-invalidation/producers/payload'
 import { resourceChangeV1DataSchema } from '@klnap/cache-invalidation'
@@ -295,11 +313,14 @@ const cache = defineCache({
   tags: { page: '[locale]:page:[slug]' },
   paths: { page: '/[locale]/[slug]' },
   rules: ({ tags, paths }) => ({
-    'payload.collection.articles': [tags.page, paths.page],
+    'payload.collection.articles': {
+      tags: [tags.page],
+      paths: [paths.page],
+    },
   }),
 })
 const { tags } = cache
-const POST = cache.handler({ secret })
+const POST = createCacheInvalidationHandler({ config: cache.config, secret })
 assert.equal(typeof POST, 'function')
 assert.equal(tags.page({ locale: 'en', slug: 'about' }), 'en:page:about')
 assert.throws(() => tags.page({ locale: 'en' }), /missing param\(s\): slug/)

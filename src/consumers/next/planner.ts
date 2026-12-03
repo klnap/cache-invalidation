@@ -49,8 +49,11 @@ export type RuntimeConfig = {
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value)
-const asList = <T>(value: T | readonly T[] | undefined): readonly T[] =>
-  value === undefined ? [] : Array.isArray(value) ? value : [value as T]
+const readRuleArray = (value: unknown, key: string): readonly unknown[] => {
+  if (value === undefined) return []
+  if (!Array.isArray(value)) throw new CacheSchemaError(`Rule property "${key}" must be an array`)
+  return value
+}
 
 const buildParams = (data: Data): Record<string, string | undefined> => {
   const params: Record<string, string | undefined> = Object.create(null)
@@ -106,23 +109,22 @@ type NormalizedRule = {
 const normalizeRule = (action: unknown): NormalizedRule => {
   if (Array.isArray(action)) {
     const tags: NormalizedRule['tags'] = []
-    const paths: unknown[] = []
     for (const item of action) {
       if (Array.isArray(item) && item.length === 2 && Array.isArray(item[1])) {
         if (!isCacheProfile(item[0]) || item[1].length === 0)
           throw new CacheSchemaError('Invalid Next.js tag profile group')
         for (const reference of item[1]) tags.push({ reference, profile: item[0] })
-      } else if (typeof item === 'function' && PATH_SYMBOL in item) paths.push(item)
-      else tags.push({ reference: item })
+      } else tags.push({ reference: item })
     }
-    return { tags, paths, operations: [] }
+    return { tags, paths: [], operations: [] }
   }
   if (!isRecord(action)) throw new CacheSchemaError('Invalid cache invalidation rule')
   for (const key of Object.keys(action))
     if (key !== 'tags' && key !== 'paths' && key !== 'operations')
       throw new CacheSchemaError(`Unsupported cache rule property "${key}"`)
+  const rawOperations = readRuleArray(action.operations, 'operations')
   const tags: NormalizedRule['tags'] = []
-  for (const item of asList(action.tags as readonly unknown[] | undefined)) {
+  for (const item of readRuleArray(action.tags, 'tags')) {
     if (Array.isArray(item) && item.length === 2 && Array.isArray(item[1])) {
       if (!isCacheProfile(item[0]) || item[1].length === 0)
         throw new CacheSchemaError('Invalid Next.js tag profile group')
@@ -131,8 +133,8 @@ const normalizeRule = (action: unknown): NormalizedRule => {
   }
   return {
     tags,
-    paths: asList(action.paths as readonly unknown[] | undefined) as unknown[],
-    operations: asList(action.operations as readonly unknown[] | undefined),
+    paths: [...readRuleArray(action.paths, 'paths')],
+    operations: rawOperations,
   }
 }
 
