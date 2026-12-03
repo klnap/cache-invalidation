@@ -1,21 +1,10 @@
 # Changelog
 
-## Unreleased
+## 0.4.0
 
-### Breaking Changes
+### Minor Changes
 
-- Payload producer configuration now accepts a `Dispatcher` instance; compose HTTP delivery with `http()` instead of inline target configuration. Automatic default/fallback dispatcher selection has been removed.
-- Next.js Route Handlers are created with `cache.handler({ secret })`; the standalone `cacheInvalidationHandler({ config, secret })` export has been removed.
-- HTTP dispatch outcomes report intentional no-delivery as `skipped`, and target results include event references and observed attempt outcomes.
-- Removed the Payload Orderable-specific hook integration and document-order neighbor invalidation, including the `orderField` option. Documents with ordering fields continue through ordinary mutation invalidation when opted in; there is no replacement ordering API.
-
-### Additions
-
-- Added framework-independent `createCacheInvalidationProducer()` and generic `createWebhookHandler()` APIs.
-
-## Published `@klnap/cache-invalidation` releases
-
-The renamed package has an independent version history. The npm registry records `0.0.0-stage`, `0.0.0`, `0.1.0` and `0.2.0`; the first normal release was `0.1.0`. The changes under `Unreleased` above are not part of the published `0.2.0` release.
+- c380558: Make declarative Next.js rule arrays tag-only and require explicit `tags` and/or `paths` properties for object rules. `defineCache()` now returns `{ config, tags, paths }`; create Route Handlers with `createCacheInvalidationHandler({ config: cache.config, ... })` instead of the removed `.handler()` method.
 
 ## 0.3.1
 
