@@ -80,7 +80,7 @@ jobs:
               if (target.endsWith(".d.ts")) publicDeclarations.push(file);
             }
           }
-          for (const file of ["package/README.md", "package/CHANGELOG.md", "package/LICENSE"]) {
+          for (const file of ["package/README.md", "package/PERFORMANCE.md", "package/CHANGELOG.md", "package/SECURITY.md", "package/example/README.md", "package/LICENSE"]) {
             if (!files.includes(file)) throw new Error(`Missing packed file: ${file}`);
           }
           const obsolete = /\bcreateCache\b|createRevalidationHandler|normalizeTargets|resolveRevalidationTargets|setRevalidationPluginTarget|resetRevalidationPluginTarget/u;
@@ -89,7 +89,7 @@ jobs:
             if (obsolete.test(declaration)) throw new Error(`Obsolete API in ${file}.`);
           }
           const readme = execFileSync("tar", ["-xOf", tarball, "package/README.md"], { encoding: "utf8" });
-          if (!readme.startsWith("# `@klnap/cache-invalidation`") || !readme.includes("framework-independent")) throw new Error("README product description is missing or incorrect.");
+          if (!readme.startsWith("# @klnap/cache-invalidation") || !readme.includes("framework-independent")) throw new Error("README product description is missing or incorrect.");
           console.log(`Validated ${files.length} files and ${publicDeclarations.length} public declarations.`);
           NODE
 
