@@ -1,16 +1,8 @@
 import { describe, expect, it } from 'bun:test'
-import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { dirname, join, relative, resolve } from 'node:path'
 
 const root = resolve(import.meta.dir, '../..')
-
-const markdownFiles = (dir: string): string[] =>
-  readdirSync(dir).flatMap((entry) => {
-    const path = join(dir, entry)
-    if (entry === 'node_modules' || entry === 'dist' || entry === '.git') return []
-    if (statSync(path).isDirectory()) return markdownFiles(path)
-    return entry.endsWith('.md') ? [path] : []
-  })
 
 /** GitHub's heading anchor rule: lowercase, drop punctuation, spaces become hyphens. */
 const anchorOf = (heading: string): string =>
@@ -34,12 +26,13 @@ const linksIn = (file: string): string[] =>
 
 const files = [
   join(root, 'README.md'),
-  join(root, 'MIGRATING.md'),
+  join(root, 'PERFORMANCE.md'),
   join(root, 'CHANGELOG.md'),
-  join(root, 'CONTRIBUTING.md'),
   join(root, 'SECURITY.md'),
+  join(root, 'AGENTS.md'),
   join(root, 'example/README.md'),
-  ...markdownFiles(join(root, 'docs')),
+  join(root, 'example/next/AGENTS.md'),
+  join(root, 'example/payload/AGENTS.md'),
 ]
 
 describe('documentation links', () => {

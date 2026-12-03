@@ -2,12 +2,37 @@
 
 ## Supported versions
 
-Only the latest published version receives fixes.
+Only the latest published version receives security fixes.
 
-## Reporting a vulnerability
+The package is pre-1.0. Review the [changelog](CHANGELOG.md) before upgrading.
 
-Report vulnerabilities privately through [GitHub private vulnerability reporting](https://github.com/klnap/cache-invalidation/security/advisories/new). Do not open a public issue. Expect an acknowledgement within a few days.
+## Reporting vulnerabilities
+
+Report security vulnerabilities privately through [GitHub private vulnerability reporting](https://github.com/klnap/cache-invalidation/security/advisories/new).
+
+Do not disclose an unpatched vulnerability through a public issue.
+
+When possible, include:
+
+- Affected package version.
+- Relevant runtime and dependency versions.
+- Affected entrypoint or integration.
+- Minimal reproduction steps.
+- Observed behavior and security impact.
+
+Remove real credentials, signing secrets, production event data, and unrelated personal information from reports.
 
 ## Scope
 
-The package includes framework-independent producers, dispatchers and generic HTTP consumers, plus optional Payload and Next.js adapters. Relevant reports include event or request validation bypass, signature or secret handling errors, authorization bypass, resource-limit bypass, framework-boundary violations, and release or supply-chain weaknesses. For the supported security contract and deployment responsibilities, see the [README security section](README.md#security-and-reliability). Releases are published through GitHub Actions with npm provenance.
+Relevant security concerns include:
+
+- Signature verification and authentication bypass.
+- Event envelope or schema validation bypass.
+- Public snapshot access-control violations.
+- Exposure of signing secrets or protected data.
+- Request and operation limit bypass.
+- Unsafe cache template rendering.
+- Framework dependency boundary violations.
+- Release artifact and supply-chain integrity.
+
+See [Security and trust](README.md#security-and-trust) and [Reliability boundaries](README.md#reliability-boundaries) for the package's security model and application responsibilities.
