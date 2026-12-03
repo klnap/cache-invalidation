@@ -6,7 +6,7 @@ import { receiveWebhook, validateWebhookReceiverConfig } from '../http/receiver.
 import { resourceChangeV1DataSchema } from '../../core/resource-changed-schema.js'
 import {
   CACHE_DEFINITION,
-  type CacheDefinition,
+  type CacheHandlerConfig,
   type CacheInvalidationHandlerOptions,
   type ExecutorMap,
   type SchemaMap,
@@ -63,23 +63,39 @@ const errorStatus = (error: unknown): number =>
 const publicError = (status: number): string =>
   status >= 500 ? 'Internal server error' : 'Invalid request'
 
-export const createCacheInvalidationPostHandler = <
+export const createCacheInvalidationHandler = <
   TTags extends import('./host-types.js').TagDeclarations,
   TPaths extends import('./host-types.js').PathDeclarations,
   TSchemas extends SchemaMap,
   TExecutors extends ExecutorMap,
 >(
   input: {
-    config: CacheDefinition<TTags, TPaths, TSchemas, TExecutors>
+    config: CacheHandlerConfig<TTags, TPaths, TSchemas, TExecutors>
     secret: string
   } & CacheInvalidationHandlerOptions,
 ): ((request: Request) => Promise<Response>) => {
-  const state = input.config[CACHE_DEFINITION]
+  if (!input || typeof input !== 'object' || !input.config || typeof input.config !== 'object') {
+    throw new CacheConfigurationError(
+      'createCacheInvalidationHandler() requires config returned by defineCache()',
+    )
+  }
+  const configDescriptor = Object.getOwnPropertyDescriptor(input.config, CACHE_DEFINITION)
+  if (!configDescriptor || !('value' in configDescriptor) || !configDescriptor.value) {
+    throw new CacheConfigurationError(
+      'createCacheInvalidationHandler() requires config returned by defineCache()',
+    )
+  }
+  const state = configDescriptor.value as CacheHandlerConfig<
+    TTags,
+    TPaths,
+    TSchemas,
+    TExecutors
+  >[typeof CACHE_DEFINITION]
   const config: RuntimeConfig = {
     tags: state.tagReferences,
     paths: state.pathReferences,
-    tagHelpers: input.config.tags,
-    pathHelpers: input.config.paths,
+    tagHelpers: state.tagHelpers,
+    pathHelpers: state.pathHelpers,
     schemas: state.schemas,
     rules: state.rules as never,
     profile: state.profile,

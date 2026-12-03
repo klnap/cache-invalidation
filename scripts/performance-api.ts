@@ -3,7 +3,7 @@ import { serializeCloudEvent } from '../src/core/cloudevents.js'
 import { createCacheInvalidationProducer } from '../src/core/producer.js'
 import type { Dispatcher } from '../src/core/types.js'
 import { createWebhookHandler } from '../src/consumers/http/index.js'
-import { defineCache } from '../src/consumers/next/index.js'
+import { createCacheInvalidationHandler, defineCache } from '../src/consumers/next/index.js'
 
 const source = 'https://benchmarks.example/source'
 const secret = `whsec_${Buffer.from('cache-invalidation-api-benchmark').toString('base64')}`
@@ -101,7 +101,7 @@ const nextCache = defineCache({
   tags: { benchmark: 'benchmark' },
   rules: ({ tags }) => ({ 'benchmark.configured': [tags.benchmark] }),
 })
-const nextHandler = nextCache.handler({ secret })
+const nextHandler = createCacheInvalidationHandler({ config: nextCache.config, secret })
 const makeRequest = () =>
   new Request('http://localhost/events', {
     method: 'POST',

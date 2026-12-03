@@ -5,7 +5,11 @@ import {
   type Dispatcher,
 } from '@klnap/cache-invalidation'
 import { http } from '@klnap/cache-invalidation/dispatchers/http'
-import { defineCache, type CacheProfile } from '@klnap/cache-invalidation/consumers/next'
+import {
+  createCacheInvalidationHandler,
+  defineCache,
+  type CacheProfile,
+} from '@klnap/cache-invalidation/consumers/next'
 import * as v from 'valibot'
 
 const cacheProfile: CacheProfile = { expire: 0 }
@@ -39,17 +43,17 @@ export const cache = defineCache({
       all: ['/[locale]/articles/[slug]', 'page'],
     },
   },
-  rules: ({ tags, paths, rule, on }) => ({
+  rules: ({ tags, paths, on }) => ({
     payload: {
       content: {
-        'payload.collection.articles': rule({
+        'payload.collection.articles': {
           tags: [
             tags.articles.detail,
             ['max', [tags.articles.list]],
             [{ expire: 0 }, [tags.articles.route]],
           ],
           paths: [paths.articles.detail],
-        }),
+        },
       },
     },
     'com.example.inventory.updated': on('com.example.inventory.updated', ({ data }) => ({
@@ -79,27 +83,32 @@ cache.tags.unknown.detail()
 defineCache({
   tags: { article: 'article:[id]' },
   paths: { article: '/articles/[id]' },
-  rules: ({ tags, paths, rule }) => ({
+  rules: ({ tags, paths }) => ({
     article: [tags.article],
-    advanced: rule({ paths: [paths.article] }),
-    invalidTag: rule({
-      // @ts-expect-error Path references cannot be used as tags.
+    advanced: { paths: [paths.article] },
+    // @ts-expect-error Legacy mixed arrays are not reinterpreted.
+    mixedArray: [tags.article, paths.article],
+    invalidTag: {
+      // @ts-expect-error Path references are not accepted in tag arrays.
       tags: [paths.article],
-    }),
-    invalidPath: rule({
-      // @ts-expect-error Tag references cannot be used as paths.
+    },
+    invalidPath: {
+      // @ts-expect-error Tag references are not accepted in paths arrays.
       paths: [tags.article],
-    }),
-    invalidProfile: rule({
+    },
+    invalidProfile: {
       tags: [
-        // @ts-expect-error Profile groups only accept tag references.
+        // @ts-expect-error Tag profile groups accept tag references only.
         ['max', [paths.article]],
       ],
-    }),
+    },
   }),
 })
 
-const POST = cache.handler({ secret: 'whsec_c2VjcmV0' })
+const POST = createCacheInvalidationHandler({
+  config: cache.config,
+  secret: 'whsec_c2VjcmV0',
+})
 void POST
 
 const dispatcher: Dispatcher = http({

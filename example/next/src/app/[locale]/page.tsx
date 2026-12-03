@@ -44,7 +44,11 @@ async function HomeContent({ params }: { params: Promise<{ locale: string }> }) 
           <small>By {article.author?.name ?? 'Unknown author'}</small>
         </article>
       ))}
-      <p className='muted'>
+      <p
+        className='muted'
+        data-cache-computation='homepage-global'
+        data-cache-generation={homepage.generationId}
+      >
         Cache generated: {homepage.generatedAt} (listing {data.generatedAt})
       </p>
     </main>

@@ -2,11 +2,16 @@ import { beforeEach, describe, expect, it, mock } from 'bun:test'
 import { Webhook } from 'standardwebhooks'
 import * as v from 'valibot'
 import type { StandardSchemaV1 } from '@standard-schema/spec'
+import { CacheConfigurationError } from '../../core/errors.js'
 import type {
   CacheInvalidationExecutor,
   CacheInvalidationHandlerOptions,
   CacheProfile,
+  CacheDefinition,
+  CacheRuleDescriptor,
   DefineCacheInput,
+  ExecutorMap,
+  SchemaMap,
 } from './consumer-types.js'
 import { CACHE_DEFINITION } from './consumer-types.js'
 import type { PathDeclarations, TagDeclarations } from './host-types.js'
@@ -15,23 +20,25 @@ import { resourceChangeV1DataSchema } from '../../core/resource-changed-schema.j
 const revalidateTag = mock((_tag: string, _profile: unknown) => {})
 const revalidatePath = mock((_path: string, _type?: string) => {})
 mock.module('next/cache.js', () => ({ revalidateTag, revalidatePath }))
-const { defineCache } = await import('./index.js')
+const { createCacheInvalidationHandler, defineCache } = await import('./index.js')
 const { planEvent } = await import('./planner.js')
 
 const secret = `whsec_${Buffer.from('consumer-test-secret').toString('base64')}`
 const source = 'https://cms.example/revalidation'
 
 const createPostHandler = <
-  T extends {
-    handler: (
-      input: { secret: string } & CacheInvalidationHandlerOptions,
-    ) => (request: Request) => Promise<Response>
-  },
+  TTags extends TagDeclarations,
+  TPaths extends PathDeclarations,
+  TSchemas extends SchemaMap,
+  TExecutors extends ExecutorMap,
 >(
-  input: { config: T; secret: string } & CacheInvalidationHandlerOptions,
+  input: {
+    config: CacheDefinition<TTags, TPaths, TSchemas, TExecutors>
+    secret: string
+  } & CacheInvalidationHandlerOptions,
 ) => {
   const { config, ...options } = input
-  return config.handler(options)
+  return createCacheInvalidationHandler({ config: config.config, ...options })
 }
 
 const signedRequest = (body: unknown, contentType = 'application/cloudevents+json') => {
@@ -204,7 +211,11 @@ const testConsumer = <
     schemas: { ...payloadTestSchemas, ...schemas },
     ...cacheInput,
   } as DefineCacheInput<TTags, TPaths, PayloadTestSchemas & TSchemas, TExecutors>)
-  const POST = config.handler({ secret: signingSecret, ...handlerOptions })
+  const POST = createCacheInvalidationHandler({
+    config: config.config,
+    secret: signingSecret,
+    ...handlerOptions,
+  })
   return { ...config, POST }
 }
 
@@ -268,6 +279,32 @@ it('resolves a nested parameterized tag from a validated custom event schema', a
 })
 
 describe('defineCache', () => {
+  it('rejects handler configuration not returned by defineCache', () => {
+    expect(() => createCacheInvalidationHandler({ config: {} as never, secret })).toThrow(
+      CacheConfigurationError,
+    )
+  })
+
+  it('treats array shorthand as tags even when a string resembles a path', async () => {
+    const { POST } = testConsumer({
+      secret,
+      rules: () => ({ 'example.path-looking': ['/literal-tag'] }),
+    })
+    const response = await POST(
+      signedRequest({
+        specversion: '1.0',
+        id: 'rev_tag_string',
+        source,
+        type: 'example.path-looking',
+        data: {},
+      }),
+    )
+
+    expect(response.status).toBe(200)
+    expect(revalidateTag).toHaveBeenCalledWith('/literal-tag', { expire: 0 })
+    expect(revalidatePath).not.toHaveBeenCalled()
+  })
+
   it('snapshots declarative rule entries and tag profiles at definition time', async () => {
     const globalProfile = { expire: 90 }
     const groupProfile = { expire: 30 }
@@ -280,9 +317,11 @@ describe('defineCache', () => {
         category: 'category:[id]',
         page: 'page:[id]',
       },
-      rules: ({ tags, rule }) => {
-        const pageRule = rule({ tags: [tags.article] })
-        const articleRule = rule({ tags: [[groupProfile, [tags.page]]] })
+      rules: ({ tags }) => {
+        const pageRule: CacheRuleDescriptor = { tags: [tags.article] }
+        const articleRule: CacheRuleDescriptor = {
+          tags: [[groupProfile, [tags.page]] as const],
+        }
         mutateDescriptorEntries = () => {
           if (pageRule.tags)
             Object.defineProperty(pageRule.tags, '1', { value: 'unvalidated-descriptor-tag' })
@@ -294,8 +333,8 @@ describe('defineCache', () => {
           }
         }
         return {
-          'payload.collection.pages': pageRule,
-          'payload.collection.articles': articleRule,
+          'payload.collection.pages': pageRule as never,
+          'payload.collection.articles': articleRule as never,
           'payload.collection.categories': [tags.category],
         }
       },
@@ -343,7 +382,10 @@ describe('defineCache', () => {
       },
       paths: { project: '/[locale]/work/[slug]' },
       rules: ({ tags, paths }) => ({
-        'payload.collection.projects': [tags.projects, tags.project, tags.homepage, paths.project],
+        'payload.collection.projects': {
+          tags: [tags.projects, tags.project, tags.homepage],
+          paths: [paths.project],
+        },
       }),
     })
 
@@ -432,7 +474,7 @@ describe('defineCache', () => {
       },
       paths: { page: '/[locale]/[slug]' },
       rules: ({ tags, paths }) => ({
-        'payload.collection.pages': [tags.pages, tags.page, paths.page],
+        'payload.collection.pages': { tags: [tags.pages, tags.page], paths: [paths.page] },
       }),
     })
     const response = await POST(
@@ -466,12 +508,12 @@ describe('defineCache', () => {
         'payload.collection.pages': [tags.page],
       }),
     })
-    const state = config[CACHE_DEFINITION]
+    const state = config.config[CACHE_DEFINITION]
     const runtimeConfig = {
       tags: state.tagReferences,
       paths: state.pathReferences,
-      tagHelpers: config.tags,
-      pathHelpers: config.paths,
+      tagHelpers: state.tagHelpers,
+      pathHelpers: state.pathHelpers,
       schemas: state.schemas,
       rules: state.rules,
       profile: state.profile,
@@ -510,7 +552,7 @@ describe('defineCache', () => {
       secret,
       paths: { article: '/articles/[slug]' },
       rules: ({ paths }) => ({
-        'payload.collection.pages': [paths.article],
+        'payload.collection.pages': { paths: [paths.article] },
       }),
     })
     const response = await POST(
@@ -541,7 +583,7 @@ describe('defineCache', () => {
       },
       paths: { page: '/[locale]/[slug]' },
       rules: ({ tags, paths }) => ({
-        'payload.collection.pages': [tags.pages, tags.page, paths.page],
+        'payload.collection.pages': { tags: [tags.pages, tags.page], paths: [paths.page] },
       }),
     })
     const response = await POST(
@@ -747,7 +789,7 @@ describe('defineCache', () => {
       secret,
       paths: { page: '/[locale]/[slug]' },
       rules: ({ paths }) => ({
-        'payload.collection.pages': [paths.page],
+        'payload.collection.pages': { paths: [paths.page] },
       }),
     })
     const response = await POST(
@@ -771,7 +813,7 @@ describe('defineCache', () => {
       secret,
       paths: { page: '/[locale]/[slug]' },
       rules: ({ paths }) => ({
-        'payload.collection.pages': [paths.page],
+        'payload.collection.pages': { paths: [paths.page] },
       }),
     })
     const response = await POST(

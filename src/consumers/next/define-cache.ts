@@ -3,10 +3,8 @@ import {
   CACHE_DEFINITION,
   type CacheDefinition,
   type CacheProfile,
-  type CacheRuleDescriptor,
   type DefineCacheInput,
   type ExecutorMap,
-  RULE_DESCRIPTOR,
   RULE_EVENT_TYPE,
   type SchemaMap,
 } from './consumer-types.js'
@@ -18,7 +16,6 @@ import {
 } from './host-types.js'
 import { isCacheProfile } from './profile.js'
 import { buildPathDefs, buildTagDefs } from './registry-builders.js'
-import { createCacheInvalidationPostHandler } from './runtime.js'
 
 export type {
   CacheDefinition,
@@ -167,37 +164,25 @@ const validateAction = (
     return action
   }
 
-  const descriptor =
-    isPlainRecord(action) &&
-    Object.hasOwn(action, RULE_DESCRIPTOR) &&
-    (action as unknown as Record<PropertyKey, unknown>)[RULE_DESCRIPTOR] === true
   if (Array.isArray(action)) {
     if (action.length === 0) throw new CacheConfigurationError(`Rule for "${eventType}" is empty`)
     const tagsOut: unknown[] = []
-    const pathsOut: unknown[] = []
     for (const entry of action) {
       if (isProfileGroup(entry)) {
         validateProfileGroup(entry, tags, paths, eventType)
         tagsOut.push(snapshotProfileGroup(entry))
-      } else if (typeof entry === 'function' && PATH_SYMBOL in entry) {
-        validateReference(entry, 'path', tags, paths, eventType)
-        pathsOut.push(entry)
       } else {
         validateReference(entry, 'tag', tags, paths, eventType)
         tagsOut.push(entry)
       }
     }
-    return Object.freeze({ tags: Object.freeze(tagsOut), paths: Object.freeze(pathsOut) })
+    return Object.freeze({ tags: Object.freeze(tagsOut) })
   }
-  if (!descriptor) {
-    throw new CacheConfigurationError(
-      `Object rule for "${eventType}" must be created with rule({ tags, paths })`,
-    )
+  if (!isPlainRecord(action)) {
+    throw new CacheConfigurationError(`Invalid cache rule for "${eventType}"`)
   }
 
-  const entries = ownDataEntries(action, `Rule descriptor for "${eventType}"`).filter(
-    ([key]) => key !== String(RULE_DESCRIPTOR),
-  )
+  const entries = ownDataEntries(action, `Rule descriptor for "${eventType}"`)
   for (const [key] of entries) {
     if (key !== 'tags' && key !== 'paths') {
       throw new CacheConfigurationError(
@@ -255,11 +240,12 @@ const normalizeRuleTree = (
     }
     for (const [key, value] of entries) {
       const location = [...segments, key]
-      if (
-        Array.isArray(value) ||
-        typeof value === 'function' ||
-        (isPlainRecord(value) && Object.hasOwn(value, RULE_DESCRIPTOR))
-      ) {
+      const isRuleObject =
+        isPlainRecord(value) &&
+        ['tags', 'paths', 'operations'].some(
+          (ruleKey) => Object.hasOwn(value, ruleKey) && Array.isArray(value[ruleKey]),
+        )
+      if (Array.isArray(value) || typeof value === 'function' || isRuleObject) {
         const previous = locations.get(key)
         if (previous) {
           throw new CacheConfigurationError(
@@ -365,17 +351,6 @@ export const defineCache = <
   const rawRules = input.rules({
     tags,
     paths,
-    rule: (descriptor: CacheRuleDescriptor<TTags, TPaths>) => {
-      if (!isPlainRecord(descriptor)) {
-        throw new CacheConfigurationError('rule() requires a plain descriptor object')
-      }
-      const clone = Object.create(null) as UnknownRecord
-      for (const [key, value] of ownDataEntries(descriptor, 'rule() descriptor')) {
-        Object.defineProperty(clone, key, { value, enumerable: true })
-      }
-      Object.defineProperty(clone, RULE_DESCRIPTOR, { value: true })
-      return Object.freeze(clone) as never
-    },
     on: (type, resolve) => {
       const bound: typeof resolve = (context) => resolve(context)
       Object.defineProperty(bound, RULE_EVENT_TYPE, { value: type })
@@ -384,20 +359,22 @@ export const defineCache = <
   })
   const rules = normalizeRuleTree(rawRules, tagReferences, pathReferences)
 
-  const definition: CacheDefinition<TTags, TPaths, TSchemas, TExecutors> = Object.freeze({
-    tags,
-    paths,
-    handler: (
-      options: { secret: string } & import('./consumer-types.js').CacheInvalidationHandlerOptions,
-    ) => createCacheInvalidationPostHandler({ config: definition, ...options }),
+  const handlerConfig = Object.freeze({
     [CACHE_DEFINITION]: Object.freeze({
       schemas: Object.freeze(schemas),
       rules,
       ...(profile === undefined ? {} : { profile }),
       ...(execute === undefined ? {} : { execute }),
+      tagHelpers: tags,
+      pathHelpers: paths,
       tagReferences: Object.freeze(tagReferences),
       pathReferences: Object.freeze(pathReferences),
     }),
+  })
+  const definition: CacheDefinition<TTags, TPaths, TSchemas, TExecutors> = Object.freeze({
+    config: handlerConfig,
+    tags,
+    paths,
   }) as unknown as CacheDefinition<TTags, TPaths, TSchemas, TExecutors>
   return definition
 }

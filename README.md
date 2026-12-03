@@ -9,7 +9,7 @@ Framework-independent, event-driven cache invalidation for distributed applicati
 - Framework-independent core and CloudEvents 1.0 contract.
 - Signed HTTP delivery using Standard Webhooks.
 - Optional Payload CMS producer and Next.js consumer.
-- Typed cache tags and invalidation rules.
+- Typed cache tags and paths, with declarative invalidation rules.
 - Custom producers, dispatchers and consumers.
 
 ## Installation
@@ -67,34 +67,45 @@ Next.js cache definition (`src/cache.ts`):
 import 'server-only'
 import { defineCache } from '@klnap/cache-invalidation/consumers/next'
 
-export const cache = defineCache({
-  tags: { product: 'product:[id]' },
-  rules: ({ tags }) => ({
+export const { config, tags, paths } = defineCache({
+  tags: { products: 'products', product: 'product:[id]' },
+  paths: { productPage: ['/products/[slug]', 'page'] },
+  rules: ({ tags, paths }) => ({
     'payload.collection.products': [tags.product],
+    'catalog.product.path-change': { paths: [paths.productPage] },
+    'catalog.product.full-change': {
+      tags: [tags.products],
+      paths: [paths.productPage],
+    },
   }),
 })
 ```
 
+Rules support a tag-only array, an explicit paths-only object, or an object with both `tags` and `paths`. In declarative rules, use the helper reference directly; a static route-pattern tuple keeps its `page` or `layout` scope this way. Call a helper inside a programmable rule when you need to render a concrete value.
+
 Authenticated Route Handler (`app/api/invalidate/route.ts`):
 
 ```ts
-import { cache } from '@/cache'
+import { config } from '@/cache'
 
-export const POST = cache.handler({
+import { createCacheInvalidationHandler } from '@klnap/cache-invalidation/consumers/next'
+
+export const POST = createCacheInvalidationHandler({
+  config,
   secret: process.env.CACHE_INVALIDATION_SECRET!,
   allowedSources: ['https://cms.example.com'],
 })
 ```
 
-Attach the generated tag to the cached data (`'use cache'` requires Cache Components):
+The two custom event names above illustrate the paths-only and mixed forms; their static references need no event-data schema. The Payload producer emits `payload.collection.products`, which uses the parameterized tag-only shorthand. Attach its generated tag to the cached data (`'use cache'` requires Cache Components):
 
 ```ts
 import { cacheTag } from 'next/cache'
-import { cache } from '@/cache'
+import { tags } from '@/cache'
 
 export async function getProduct(id: string) {
   'use cache'
-  cacheTag(cache.tags.product({ id }))
+  cacheTag(tags.product({ id }))
   return loadProduct(id) // application-owned read
 }
 ```
@@ -151,7 +162,7 @@ Without a schema, event data is `unknown`; a matching Standard Schema V1 validat
 | Produce Payload changes | `@klnap/cache-invalidation/producers/payload` | `cacheInvalidation`, `deferCacheInvalidationUntilCommit` |
 | Deliver over HTTP | `@klnap/cache-invalidation/dispatchers/http` | `http`, `HttpDispatcherConfig`, `TargetConfig` |
 | Receive generic webhooks | `@klnap/cache-invalidation/consumers/http` | `createWebhookHandler` |
-| Plan and execute Next.js invalidation | `@klnap/cache-invalidation/consumers/next` | `defineCache` |
+| Plan and execute Next.js invalidation | `@klnap/cache-invalidation/consumers/next` | `defineCache`, `createCacheInvalidationHandler` |
 
 See the [Payload](docs/payload.md) and [Next.js](docs/next.md) guides for integration details.
 

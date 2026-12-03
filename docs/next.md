@@ -4,13 +4,13 @@
 
 ## Declarative rules
 
-For Payload Resource Change V1 events, the consumer validates the built-in contract automatically. Rules are applied independently to `before` and `after`, so a changed ID, slug or other dependency can invalidate both old and new representations:
+For Payload Resource Change V1 events, the consumer validates the built-in contract automatically. Rules are applied independently to `before` and `after`, so a changed ID, slug or other dependency can invalidate both old and new representations. Declarative rules have three forms: a tag-only array, a paths-only object, or an object containing both arrays:
 
 ```ts
 import 'server-only'
 import { defineCache } from '@klnap/cache-invalidation/consumers/next'
 
-export const cache = defineCache({
+export const { config, tags, paths } = defineCache({
   tags: {
     product: 'product:[id]',
   },
@@ -18,10 +18,14 @@ export const cache = defineCache({
     product: '/[locale]/products/[slug]',
   },
   rules: ({ tags, paths }) => ({
-    'payload.collection.products': [
-      tags.product,
-      paths.product,
-    ],
+    'payload.collection.products': [tags.product],
+    'payload.collection.product-pages': {
+      paths: [paths.product],
+    },
+    'payload.collection.product-detail': {
+      tags: [tags.product],
+      paths: [paths.product],
+    },
   }),
 })
 ```
@@ -32,11 +36,11 @@ Attach generated tags to cached data using the native Next.js API:
 
 ```ts
 import { cacheTag } from 'next/cache'
-import { cache } from '@/cache'
+import { tags } from '@/cache'
 
 export async function getProduct(id: string) {
   'use cache'
-  cacheTag(cache.tags.product({ id }))
+  cacheTag(tags.product({ id }))
   return loadProduct(id) // application-owned read
 }
 ```
@@ -47,17 +51,17 @@ If the product is addressed by locale and slug, the function arguments separate 
 export async function getProduct(locale: string, slug: string) {
   'use cache'
   const product = await loadProduct(locale, slug)
-  if (product) cacheTag(cache.tags.product({ id: String(product.id) }))
+  if (product) cacheTag(tags.product({ id: String(product.id) }))
   return product
 }
 ```
 
-Use a native route-pattern tuple only when the application intentionally needs broader invalidation than the concrete old/new paths, such as a page that depends on route membership not represented by the event:
+Use a native route-pattern tuple only when the application intentionally needs broader invalidation than the concrete old/new paths, such as a page that depends on route membership not represented by the event. In declarative rules, pass the path helper reference directly; calling it renders a concrete path and does not preserve the tuple's route scope:
 
 ```ts
 paths: { productPages: ['/[locale]/products/[slug]', 'page'] },
 rules: ({ paths }) => ({
-  'payload.collection.products': [paths.productPages()],
+  'payload.collection.products': { paths: [paths.productPages] },
 })
 ```
 
@@ -69,9 +73,11 @@ The cache definition does not contain a secret. Create the Route Handler from it
 
 ```ts
 // app/api/invalidate/route.ts
-import { cache } from '@/cache'
+import { config } from '@/cache'
+import { createCacheInvalidationHandler } from '@klnap/cache-invalidation/consumers/next'
 
-export const POST = cache.handler({
+export const POST = createCacheInvalidationHandler({
+  config,
   secret: process.env.CACHE_INVALIDATION_SECRET!,
   allowedSources: ['https://cms.example.com'],
 })

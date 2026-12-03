@@ -1,10 +1,10 @@
 # Performance
 
-Measurements below describe individual test workloads, not service-level guarantees. Payload mutation timings include database transaction commit but exclude HTTP delivery, signing, consumer processing, cache regeneration and external CDNs.
+Measurements below describe individual test workloads, not service-level guarantees. Unless a section explicitly says otherwise, these numbers were collected on the pre-0.4.0 candidate on 2026-12-02. They are retained performance evidence, not fresh measurements of the declarative-rule implementation in 0.4.0. Payload mutation timings include database transaction commit but exclude HTTP delivery, signing, consumer processing, cache regeneration and external CDNs.
 
-## Current-candidate PostgreSQL mutation run
+## Pre-0.4.0 candidate PostgreSQL mutation run
 
-A fresh run on 2026-12-02 used the current candidate and a disposable local PostgreSQL 17.6 instance. It used the same Payload mutation fixture for native and configured modes, included transaction commit, excluded HTTP delivery, signing and consumer processing, and interleaved 100 samples per mode at each point. Each mode had five warmups; order alternated across ten rounds of ten pairs. The reported RTT is nominal injected loopback TCP stream delay, not geographic network latency.
+A fresh run on 2026-12-02 used the pre-0.4.0 candidate (0.3.1 source) and a disposable local PostgreSQL 17.6 instance. It used the same Payload mutation fixture for native and configured modes, included transaction commit, excluded HTTP delivery, signing and consumer processing, and interleaved 100 samples per mode at each point. Each mode had five warmups; order alternated across ten rounds of ten pairs. The reported RTT is nominal injected loopback TCP stream delay, not geographic network latency.
 
 | Nominal injected RTT | Native median | Producer median | Native p95 | Producer p95 | Median overhead |
 | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -21,24 +21,24 @@ The current runner is [`scripts/performance-postgres-rtt.ts`](../scripts/perform
 
 Across the four runs, sampled peak increases were 23.1–34.6 MiB RSS, 2.6–4.5 MiB heap and 3.2–5.1 MiB external memory. Post-GC heap and external memory declined across rounds; RSS fluctuated. These sampled values are not exact peaks or proof of leak-free behavior.
 
-## Current-candidate in-process measurements
+## Pre-0.4.0 candidate in-process measurements
 
-A run on 2026-12-02 used Bun 1.4.4, Node.js 26.13.1, WSL2 Linux x86_64, Intel Core i3-10105 (8 CPUs exposed). Each paired variant had 500 warmups and 30 measured samples of 200 sequential operations, with alternating order.
+A pre-0.4.0 candidate run on 2026-12-02 used Bun 1.4.4, Node.js 26.13.1, WSL2 Linux x86_64, Intel Core i3-10105 (8 CPUs exposed). Each paired variant had 500 warmups and 30 measured samples of 200 sequential operations, with alternating order.
 
 | Operation | Variant | Median | p95 |
 | --- | --- | ---: | ---: |
 | Construct and dispatch event | direct CloudEvent | 0.581 µs/op | 1.336 µs/op |
 | Construct, validate and dispatch event | `producer.emit()` | 6.814 µs/op | 28.875 µs/op |
 | Verify and receive signed event | generic HTTP handler | 46.157 µs/op | 69.755 µs/op |
-| Verify and plan unmatched event | `cache.handler()` | 46.001 µs/op | 62.037 µs/op |
+| Verify and plan unmatched event | `createCacheInvalidationHandler()` | 46.001 µs/op | 62.037 µs/op |
 
 These are in-process measurements. The first pair uses a no-op dispatcher; it excludes HTTP delivery. The receiver pair compares two current handlers on the same signed event; it does not isolate the historical cost of extracting shared receiver code. The Next handler has no matching rule, so it does not call native cache APIs.
 
 The same run sampled memory in ten batches of 100 producer emits and 100 generic handler calls. It sampled every tenth operation and forced GC between batches. Sampled increases over baseline were 0.5 MiB RSS, 0.05 MiB heap and 0.13 MiB external. Post-GC heap moved from about 2.76 to 2.79 MiB; external memory moved from about 1.25 to 1.27 MiB, then stabilized. RSS fell from about 59.8 to 55.3 MiB after four batches and remained near that level. These sparse samples are not exact peaks or proof about Payload, network, or application workloads.
 
-## Current-candidate concurrent PostgreSQL workload
+## Pre-0.4.0 candidate concurrent PostgreSQL workload
 
-A separate local PostgreSQL profile used 12 concurrent updates to independent documents per batch, one warmup batch and five measured batches (60 mutations per mode). It included commits, used the adapter's default pool, and drained automatic delivery timers outside the timed interval. The test ran on the same Bun, Payload, PostgreSQL and host versions listed above. It was one bounded run, not a concurrency capacity test.
+A pre-0.4.0 candidate local PostgreSQL profile used 12 concurrent updates to independent documents per batch, one warmup batch and five measured batches (60 mutations per mode). It included commits, used the adapter's default pool, and drained automatic delivery timers outside the timed interval. The test ran on the same Bun, Payload, PostgreSQL and host versions listed above. It was one bounded run, not a concurrency capacity test.
 
 | Mode | Per-mutation median | p95 | Throughput | Client CPU/op | Pool connect wait, total | Maximum sampled waiters |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -47,9 +47,9 @@ A separate local PostgreSQL profile used 12 concurrent updates to independent do
 
 The configured mode performs the same mutation plus the two public-state reads. This run showed a higher tail and lower throughput under this concurrency level; it does not isolate an exact per-read contribution or establish a pool-sizing recommendation. Client CPU is process CPU, and connect wait is cumulative across concurrent operations. Sampled batch-end RSS increases were 14.2 MiB native and 24.5 MiB configured; heap increases were about 0.43 MiB for each and external-memory increases were 0.36 MiB and 0.49 MiB. In a separate sequential 10-round profile, sampled peak increases were 21.7 MiB RSS, 0.12 MiB heap and 0.30 MiB external. The final post-GC values differed from the first by +0.60 MiB RSS, -0.49 MiB heap and -0.22 MiB external. These are sampled observations, not exact peaks or a leak test.
 
-## Current-candidate HTTP and production Next.js workloads
+## Pre-0.4.0 candidate HTTP and production Next.js workloads
 
-The loopback HTTP run on 2026-12-02 used Bun 1.4.4 on Linux x64 with 8 CPUs exposed. Real local HTTP receivers used `createWebhookHandler()` to verify Standard Webhooks signatures, parse complete CloudEvents batches and execute a small callback. Delivery includes serialization, signing, loopback HTTP, verification, parsing and callback work; receiver and sender share a process, so CPU and memory are process-wide. Each case had five warmups. The 10-event/one-target case was repeated 11 times with 50 measured dispatches per repetition; other cases were measured separately.
+The pre-0.4.0 candidate loopback HTTP run on 2026-12-02 used Bun 1.4.4 on Linux x64 with 8 CPUs exposed. Real local HTTP receivers used `createWebhookHandler()` to verify Standard Webhooks signatures, parse complete CloudEvents batches and execute a small callback. Delivery includes serialization, signing, loopback HTTP, verification, parsing and callback work; receiver and sender share a process, so CPU and memory are process-wide. Each case had five warmups. The 10-event/one-target case was repeated 11 times with 50 measured dispatches per repetition; other cases were measured separately.
 
 | Workload | Median dispatch | p95 | Throughput | Client+receiver CPU/op |
 | --- | ---: | ---: | ---: | ---: |
@@ -60,7 +60,7 @@ The loopback HTTP run on 2026-12-02 used Bun 1.4.4 on Linux x64 with 8 CPUs expo
 
 Across all cases the receivers recorded 865 HTTP requests and 6,625 events, including warmups. The run's sampled RSS increase was 26.3 MiB; heap was 2.19 MiB and external memory 2.17 MiB. Post-GC heap rose across the ordered scenarios from 3.26 to 3.62 MiB and external memory from 2.03 to 2.28 MiB, while RSS fluctuated. This is a bounded same-process workload; it does not establish a leak or long-running service behavior. The reproducible runner is `scripts/performance-http.ts` (`bun run performance:http`).
 
-The production Next.js consumer fixture used a packed candidate, a production build and actual cache-tag invalidation. Each run had five warmups and 30 measured cycles; each cycle sent one signed webhook matching a before/after rule, then made two requests to verify cached content and regeneration. Across seven runs, total delivery-plus-regeneration medians ranged from 9.99 to 19.01 ms and p95 from 11.46 to 29.44 ms. One CPU-instrumented exact-tarball run measured handler response at p50 3.44 ms / p95 4.32 ms and handler process CPU at p50 0.51 ms / p95 0.85 ms; the two cache reads and regeneration were p50 8.14 ms / p95 10.01 ms, and the complete cycle was p50 11.45 ms / p95 13.49 ms (87.3 cycles/s). It sampled driver-process increases of 16.4 MiB RSS, 5.70 MiB heap and 2.31 MiB external memory; the Next server's sampled RSS high-water mark was 138.4 MiB from a 122.7 MiB baseline. These bounded fixture observations show substantial run-to-run variation and are not service guarantees. A response alone was not counted as cache success: the fixture asserted returned content after invalidation.
+The pre-0.4.0 production Next.js consumer fixture used a packed candidate, a production build and actual cache-tag invalidation. Each run had five warmups and 30 measured cycles; each cycle sent one signed webhook matching a before/after rule, then made two requests to verify cached content and regeneration. Across seven runs, total delivery-plus-regeneration medians ranged from 9.99 to 19.01 ms and p95 from 11.46 to 29.44 ms. One CPU-instrumented exact-tarball run measured handler response at p50 3.44 ms / p95 4.32 ms and handler process CPU at p50 0.51 ms / p95 0.85 ms; the two cache reads and regeneration were p50 8.14 ms / p95 10.01 ms, and the complete cycle was p50 11.45 ms / p95 13.49 ms (87.3 cycles/s). It sampled driver-process increases of 16.4 MiB RSS, 5.70 MiB heap and 2.31 MiB external memory; the Next server's sampled RSS high-water mark was 138.4 MiB from a 122.7 MiB baseline. These bounded fixture observations show substantial run-to-run variation and are not service guarantees. A response alone was not counted as cache success: the fixture asserted returned content after invalidation.
 
 ## Retained isolated microbenchmarks
 
@@ -80,7 +80,7 @@ These isolated functions do not measure a Payload request, a real HTTP connectio
 
 ## Historical context
 
-Earlier, pre-current-candidate reports recorded native/producer medians of 13.49/15.87 ms, 37.94/46.07 ms, 73.91/90.53 ms and 137.40/165.36 ms at nominal 0/2/5/10 ms injected RTT, with 10 versus 12 SQL statements. The old proxy and raw samples were not retained, so these results are not directly comparable or reproducible. The current candidate measurements above are canonical; detailed archival figures are maintainer-only.
+Earlier reports before the 2026-12-02 pre-0.4.0 run recorded native/producer medians of 13.49/15.87 ms, 37.94/46.07 ms, 73.91/90.53 ms and 137.40/165.36 ms at nominal 0/2/5/10 ms injected RTT, with 10 versus 12 SQL statements. The old proxy and raw samples were not retained, so these results are not directly comparable or reproducible. The 2026-12-02 pre-0.4.0 measurements above are the latest retained measurements; detailed archival figures are maintainer-only.
 
 ## Reproduction
 
@@ -116,6 +116,8 @@ It runs direct connection and nominal 2, 5 and 10 ms loopback stream-delay cases
 
 The fixture prints samples, SQL profiles, separate `EXPLAIN ANALYZE` results and sampled memory. The production integration and cache fixture instructions are in [`example/README.md`](../example/README.md); those cache observations are separate from mutation timing.
 
-## Current verification boundary
+## 0.4.0 verification boundary
 
-The current-candidate PostgreSQL integration suite passed 12 tests with 89 assertions, and the fresh four-point RTT benchmark completed. A separate packed-consumer Payload/PostgreSQL-to-production-Next run passed the automatic pre-commit race reproduction, explicit post-commit invalidation, rollback preservation and localized old/new route checks. The HTTP and production Next.js distributions above were newly measured on 2026-12-02. They do not prove geographically remote database performance or multi-instance cache coordination. Current PostgreSQL verification depends on the disposable local PostgreSQL environment; no geographically remote PostgreSQL measurement was made.
+The previously accepted 0.3.1 candidate PostgreSQL suite reported 12 tests and 89 assertions; the four-point RTT, in-process, HTTP and production Next.js measurements above also belong to that pre-0.4.0 candidate. They are not measurements of the new declarative-rule implementation. On the 0.4.0 source, a focused PostgreSQL correctness run passed 11 tests with 95 assertions. The broader run timed out in its profiling test, so that test was not verified again. No new performance campaign was run for 0.4.0.
+
+In a focused 0.4.0-source run on 2026-12-03, the packed Payload/PostgreSQL/production-Next fixture used stable generation IDs inside cached computations and inspected rendered DOM markers. A signed article update changed the article detail and listing content. The category listing also regenerated as expected: `getCategories()` tags its result with each category's detail tag, and the article rule invalidates the tag for its related category. It was therefore a shared dependency, not an independent negative control. The separate `homepage-global` cached computation had no overlap with the article event's planned tags or paths; its generation ID remained unchanged. A subsequent signed category update changed the category listing's generation and rendered title (positive control), while `homepage-global` remained unchanged. The captured article batch contained English and Polish events and planned 10 unique native invalidation operations; all 10 succeeded. The category batch planned seven operations; all seven succeeded. This focused correctness run is not a performance measurement. It establishes behavior only for this fixture and does not establish geographic remote-database latency or multi-instance cache coordination.

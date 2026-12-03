@@ -12,7 +12,7 @@ Defined in `package.json` `exports` (do not deep-import `src/`):
 | :--- | :--- |
 | `@klnap/cache-invalidation` | CloudEvents, optional Resource Change V1, errors, and dispatcher types |
 | `@klnap/cache-invalidation/producers/payload` | `cacheInvalidation()` Payload plugin |
-| `@klnap/cache-invalidation/consumers/next` | `defineCache()` and `cache.handler()` |
+| `@klnap/cache-invalidation/consumers/next` | `defineCache()` and `createCacheInvalidationHandler()` |
 | `@klnap/cache-invalidation/dispatchers` | Dispatcher barrel |
 | `@klnap/cache-invalidation/dispatchers/http` | HTTP dispatcher only |
 

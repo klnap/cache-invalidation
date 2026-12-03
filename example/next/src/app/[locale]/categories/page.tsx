@@ -33,7 +33,13 @@ async function CategoriesContent({ params }: { params: Promise<{ locale: string 
           <p>{category.description}</p>
         </article>
       ))}
-      <p className='muted'>Cache generated: {data.generatedAt}</p>
+      <p
+        className='muted'
+        data-cache-computation='category-list'
+        data-cache-generation={data.generationId}
+      >
+        Cache generated: {data.generatedAt}
+      </p>
     </main>
   )
 }

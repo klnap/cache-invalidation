@@ -1,4 +1,5 @@
 import 'server-only'
+import { randomUUID } from 'node:crypto'
 import { cacheLife, cacheTag } from 'next/cache'
 import { cache } from '@/cache'
 
@@ -184,7 +185,7 @@ export async function getCategories(locale: string) {
     cacheTag(cache.tags.categories.route({ locale, slug: category.slug }))
     return category
   })
-  return { items, generatedAt: new Date().toISOString() }
+  return { items, generatedAt: new Date().toISOString(), generationId: randomUUID() }
 }
 
 export async function getCategory(locale: string, slug: string) {
@@ -213,5 +214,10 @@ export async function getHomepage(locale: string) {
   ])
   const homepage = parseHomepage(homepageValue)
   const settings = parseSettings(settingsValue)
-  return { ...homepage, settings, generatedAt: new Date().toISOString() }
+  return {
+    ...homepage,
+    settings,
+    generatedAt: new Date().toISOString(),
+    generationId: randomUUID(),
+  }
 }
