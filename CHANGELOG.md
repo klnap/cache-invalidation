@@ -17,6 +17,12 @@
 
 The renamed package has an independent version history. The npm registry records `0.0.0-stage`, `0.0.0`, `0.1.0` and `0.2.0`; the first normal release was `0.1.0`. The changes under `Unreleased` above are not part of the published `0.2.0` release.
 
+## 0.4.0
+
+### Minor Changes
+
+- c380558: Make declarative Next.js rule arrays tag-only and require explicit `tags` and/or `paths` properties for object rules. `defineCache()` now returns `{ config, tags, paths }`; create Route Handlers with `createCacheInvalidationHandler({ config: cache.config, ... })` instead of the removed `.handler()` method.
+
 ## 0.3.1
 
 ### Patch Changes
