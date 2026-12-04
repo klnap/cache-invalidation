@@ -1362,7 +1362,7 @@ Explicit selection narrows recipients; it does not bypass their filters.
 
 Duplicate target selections are deduplicated.
 
-Unknown targets are rejected before network delivery.
+Unknown targets are rejected before network delivery. If any selected target is unknown, the whole selection is rejected with no deliveries, including to the valid targets in that selection.
 
 Empty event lists, empty target selections, and selections with no matching events produce explicit skipped outcomes.
 
@@ -1459,6 +1459,8 @@ Intentional no-delivery is not reported as transport success.
 Skipped results do not participate in attempted-delivery aggregation.
 
 When no delivery was accepted, an unresolved unknown outcome takes precedence over ordinary failure or rejection.
+
+When some deliveries were accepted, the aggregate status is `partial` even if another delivery is `unknown`. Per-target results still report `unknown`, so callers must inspect per-target results before treating an aggregate `partial` as fully resolved.
 
 Per-target results contain the target name, status, and attempt count, together with available delivery identifiers, event references, attempt outcomes, skip reasons, and error information.
 
