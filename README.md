@@ -31,6 +31,8 @@ Or with npm:
 npm install --save-exact @klnap/cache-invalidation
 ```
 
+`@klnap/revalidation` is the former name of this package. It is deprecated on npm; install `@klnap/cache-invalidation` instead.
+
 ### Compatibility
 
 | Dependency | Supported versions |
