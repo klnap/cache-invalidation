@@ -4,6 +4,19 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      finalize_version:
+        description: Re-verify an already published version and create only the missing tag and GitHub Release (never republishes)
+        required: false
+        type: string
+      finalize_source_sha:
+        description: Exact source commit of that release (shown in the build job summary)
+        required: false
+        type: string
+      finalize_tarball_sha512:
+        description: SHA-512 hex digest of the packed tarball (shown in the build job summary)
+        required: false
+        type: string
 
 permissions: {}
 
@@ -13,7 +26,7 @@ concurrency:
 
 jobs:
   prepare:
-    if: github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/main' && inputs.finalize_version == ''
     runs-on: ubuntu-24.04
     permissions:
       contents: read
@@ -203,6 +216,10 @@ jobs:
           const readme = execFileSync("tar", ["-xOf", tarball, "package/README.md"], { encoding: "utf8" });
           if (!readme.startsWith("# @klnap/cache-invalidation") || !readme.includes("framework-independent")) throw new Error("README product description is missing or incorrect.");
           appendFileSync(process.env.GITHUB_OUTPUT, `version=${release.version}\nsha512=${sha512}\n`);
+          appendFileSync(
+            process.env.GITHUB_STEP_SUMMARY,
+            `### Immutable release artifact\n\n- Package: \`${release.name}@${release.version}\`\n- Source commit: \`${process.env.GITHUB_SHA}\`\n- Tarball SHA-512: \`${sha512}\`\n\nIf a run is interrupted after npm publication, re-run it from the Actions tab or dispatch the Release workflow with these values as the finalize inputs. Finalization never republishes.\n`,
+          );
           console.log(`Verified ${release.name}@${release.version} with ${publicDeclarations.length} declarations.`);
           NODE
 
@@ -297,40 +314,37 @@ jobs:
       integrity: ${{ steps.publish.outputs.integrity }}
       shasum: ${{ steps.publish.outputs.shasum }}
 
-  metadata:
+  # Registry and GitHub state decide what is missing, not job outputs, so this job is safe to re-run.
+  # It never publishes and never overwrites or deletes an existing tag or Release.
+  finalize:
     needs: [prepare, pack, publish]
-    if: needs.prepare.outputs.mode == 'publish' && needs.publish.result == 'success'
+    if: always() && github.ref == 'refs/heads/main' && ((needs.prepare.outputs.mode == 'publish' && needs.publish.result == 'success') || (github.event_name == 'workflow_dispatch' && inputs.finalize_version != ''))
     uses: $/.github/workflows/release-metadata.yml
     with:
-      version: ${{ needs.pack.outputs.release-version }}
-      source_sha: ${{ github.sha }}
-      integrity: ${{ needs.publish.outputs.integrity }}
-      shasum: ${{ needs.publish.outputs.shasum }}
+      version: ${{ inputs.finalize_version || '' }}
+      source_sha: ${{ inputs.finalize_source_sha || needs.pack.outputs.source-sha }}
+      tarball_sha512: ${{ inputs.finalize_tarball_sha512 || needs.pack.outputs.release-sha512 }}
     permissions:
       contents: write
 
-  outcome:
-    needs: [prepare, version, pack, publish, metadata]
-    if: always()
+  # Third-party dependency signatures are a separate concern from our own artifact.
+  # A transient registry error here must not block release metadata; real failures still fail this job.
+  deps-signatures:
+    needs: [publish]
+    if: needs.publish.result == 'success'
     runs-on: ubuntu-24.04
     permissions:
       contents: read
+    env:
+      RELEASE_SOURCE_SHA: ${{ github.sha }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
-          bun-version-file: package.json
+          node-version: 24.22.3
+          package-manager-cache: false
 
-      - name: Verify release outcome
-        env:
-          PREPARE_RESULT: ${{ needs.prepare.result }}
-          RELEASE_MODE: ${{ needs.prepare.outputs.mode }}
-          VERSION_RESULT: ${{ needs.version.result }}
-          PACK_RESULT: ${{ needs.pack.result }}
-          PUBLISH_RESULT: ${{ needs.publish.result }}
-          METADATA_RESULT: ${{ needs.metadata.result }}
-          PUBLISHED: ${{ needs.publish.result == 'success' && needs.metadata.result == 'success' && 'true' || '' }}
-        run: bun run scripts/release-outcome.ts
+      - run: node scripts/release.mjs audit
