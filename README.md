@@ -4,6 +4,26 @@ Event-driven cache invalidation for independent applications, with CloudEvents, 
 
 > **Pre-1.0:** The public API may change before version 1.0. Pin an exact package version and review the [changelog](CHANGELOG.md) before upgrading. When upgrading producer and consumer applications independently, verify their event and transport compatibility.
 
+## Contents
+
+- [Features](#features)
+- [Installation](#installation)
+- [Architecture](#architecture)
+- [Quick start](#quick-start)
+  - [Payload CMS to Next.js](#payload-cms-to-nextjs)
+  - [Framework-independent integration](#framework-independent-integration)
+- [Payload CMS producer](#payload-cms-producer)
+- [Next.js consumer](#nextjs-consumer)
+- [HTTP dispatcher](#http-dispatcher)
+- [Generic HTTP consumer](#generic-http-consumer)
+- [Event protocol](#event-protocol)
+- [Security and trust](#security-and-trust)
+- [Reliability boundaries](#reliability-boundaries)
+- [Troubleshooting](#troubleshooting)
+- [Public API reference](#public-api-reference)
+- [Performance](#performance)
+- [License](#license)
+
 ## Features
 
 - Framework-independent CloudEvents producers and dispatcher contracts.
@@ -30,6 +50,8 @@ Or with npm:
 ```sh
 npm install --save-exact @klnap/cache-invalidation
 ```
+
+`@klnap/revalidation` is the former name of this package. It is deprecated on npm; install `@klnap/cache-invalidation` instead.
 
 ### Compatibility
 
@@ -293,6 +315,72 @@ Configure the producer to send events to the receiving application's `/events` e
 Without a configured schema, custom event data is `unknown`. Validate it before using it in application-specific operations.
 
 Persistent deduplication and crash-safe processing are application responsibilities.
+
+#### Producer configuration
+
+| Option | Description |
+| --- | --- |
+| `source` | Required stable absolute URI identifying the producer |
+| `dispatcher` | Required object implementing `Dispatcher` |
+
+Each call to `emit()` creates one new CloudEvent and returns a `Promise<DispatchOutcome>`.
+
+It accepts:
+
+| Property | Description |
+| --- | --- |
+| `type` | Required nonempty event type |
+| `data` | Optional JSON-compatible application data |
+| `subject` | Optional event subject |
+| `datacontenttype` | Optional data media type |
+| `dataschema` | Optional schema URI metadata |
+| `extensions` | Optional CloudEvents extension attributes |
+
+The producer generates a new `rev_`-prefixed identifier, a timestamp, and CloudEvents version `1.0`.
+
+Provided data defaults to `application/json` unless another data content type is supplied.
+
+Producer data must consist of JSON-compatible values. Non-finite numbers, cycles, accessors, symbol properties, non-plain records, and unsupported array shapes are rejected.
+
+Extension names must consist of 1–20 lowercase alphanumeric characters and must not replace standard attributes. Values may be strings, booleans, or finite numbers.
+
+Invalid configuration or event input throws.
+
+If a custom dispatcher throws, the producer returns `unknown` with the event's identity because the exception does not establish whether a receiver acted.
+
+A new call to `emit()` creates a new logical event. It is not a retry of an earlier logical event.
+
+#### Custom dispatchers
+
+Applications can implement their own transport or durable delivery policy using the public dispatcher contract:
+
+```ts
+import type {
+  DispatchInput,
+  DispatchOutcome,
+  Dispatcher,
+} from '@klnap/cache-invalidation'
+
+type CustomDispatcher = {
+  dispatch(input: DispatchInput): Promise<DispatchOutcome>
+}
+```
+
+`DispatchInput` contains:
+
+```ts
+{
+  events: readonly CloudEvent[]
+}
+```
+
+A custom dispatcher can be supplied to either the generic producer or the Payload plugin.
+
+Custom dispatchers own their persistence, transport, retry, and delivery guarantees.
+
+There is no implicit default transport or fallback dispatcher.
+
+When durable delivery is required, persist the event itself or sufficient recovery state before performing delivery according to your application's consistency requirements.
 
 ## Payload CMS producer
 
@@ -687,7 +775,7 @@ Deferral is associated with the exact request-object identity.
 - Register before the participating mutations.
 - Repeated registration while a deferral is active throws.
 - Nested operations using the same request join the active queue.
-- Pending work is deduplicated by resource identity, source, locale, and operation.
+- Pending work is deduplicated only when change type, collection or global slug, locale, document, operation, and before/after snapshots are identical. Two transitions of one document are kept separately, so both the old and new slugs can be invalidated.
 - Flush groups deliveries by dispatcher identity, source, and optional schema URI.
 - Concurrent calls to `flush()` share the in-progress promise.
 - After discard, `flush()` reports `discarded`.
@@ -1210,90 +1298,6 @@ Invalidation does not synchronously regenerate every route, refresh open browser
 
 Those responsibilities belong to Next.js and the hosting environment.
 
-## Framework-independent producer
-
-```ts
-import { createCacheInvalidationProducer } from '@klnap/cache-invalidation'
-
-const producer = createCacheInvalidationProducer({
-  source: 'https://catalog.example.com',
-  dispatcher,
-})
-
-const outcome = await producer.emit({
-  type: 'catalog.product.updated',
-  data: {
-    id: '42',
-  },
-})
-```
-
-### Producer configuration
-
-| Option | Description |
-| --- | --- |
-| `source` | Required stable absolute URI identifying the producer |
-| `dispatcher` | Required object implementing `Dispatcher` |
-
-Each call to `emit()` creates one new CloudEvent and returns a `Promise<DispatchOutcome>`.
-
-It accepts:
-
-| Property | Description |
-| --- | --- |
-| `type` | Required nonempty event type |
-| `data` | Optional JSON-compatible application data |
-| `subject` | Optional event subject |
-| `datacontenttype` | Optional data media type |
-| `dataschema` | Optional schema URI metadata |
-| `extensions` | Optional CloudEvents extension attributes |
-
-The producer generates a new `rev_`-prefixed identifier, a timestamp, and CloudEvents version `1.0`.
-
-Provided data defaults to `application/json` unless another data content type is supplied.
-
-Producer data must consist of JSON-compatible values. Non-finite numbers, cycles, accessors, symbol properties, non-plain records, and unsupported array shapes are rejected.
-
-Extension names must consist of 1–20 lowercase alphanumeric characters and must not replace standard attributes. Values may be strings, booleans, or finite numbers.
-
-Invalid configuration or event input throws.
-
-If a custom dispatcher throws, the producer returns `unknown` with the event's identity because the exception does not establish whether a receiver acted.
-
-A new call to `emit()` creates a new logical event. It is not a retry of an earlier logical event.
-
-### Custom dispatchers
-
-Applications can implement their own transport or durable delivery policy using the public dispatcher contract:
-
-```ts
-import type {
-  DispatchInput,
-  DispatchOutcome,
-  Dispatcher,
-} from '@klnap/cache-invalidation'
-
-type CustomDispatcher = {
-  dispatch(input: DispatchInput): Promise<DispatchOutcome>
-}
-```
-
-`DispatchInput` contains:
-
-```ts
-{
-  events: readonly CloudEvent[]
-}
-```
-
-A custom dispatcher can be supplied to either the generic producer or the Payload plugin.
-
-Custom dispatchers own their persistence, transport, retry, and delivery guarantees.
-
-There is no implicit default transport or fallback dispatcher.
-
-When durable delivery is required, persist the event itself or sufficient recovery state before performing delivery according to your application's consistency requirements.
-
 ## HTTP dispatcher
 
 ```ts
@@ -1362,7 +1366,7 @@ Explicit selection narrows recipients; it does not bypass their filters.
 
 Duplicate target selections are deduplicated.
 
-Unknown targets are rejected before network delivery.
+Unknown targets are rejected before network delivery. If any selected target is unknown, the whole selection is rejected with no deliveries, including to the valid targets in that selection.
 
 Empty event lists, empty target selections, and selections with no matching events produce explicit skipped outcomes.
 
@@ -1460,6 +1464,8 @@ Skipped results do not participate in attempted-delivery aggregation.
 
 When no delivery was accepted, an unresolved unknown outcome takes precedence over ordinary failure or rejection.
 
+When some deliveries were accepted, the aggregate status is `partial` even if another delivery is `unknown`. Per-target results still report `unknown`, so callers must inspect per-target results before treating an aggregate `partial` as fully resolved.
+
 Per-target results contain the target name, status, and attempt count, together with available delivery identifiers, event references, attempt outcomes, skip reasons, and error information.
 
 A target can have multiple results when its events are divided into multiple chunks.
@@ -1468,13 +1474,7 @@ HTTP acceptance means a `2xx` response was received. It does not establish durab
 
 ## Generic HTTP consumer
 
-```ts
-import { createWebhookHandler } from '@klnap/cache-invalidation/consumers/http'
-```
-
-`createWebhookHandler()` authenticates and validates incoming CloudEvents before invoking an application-owned callback.
-
-It is independent of Payload and Next.js.
+`createWebhookHandler()` from `@klnap/cache-invalidation/consumers/http` authenticates and validates incoming CloudEvents before invoking an application-owned callback. The [framework-independent integration](#framework-independent-integration) example shows a minimal receiver; this section documents its options and behavior.
 
 ### Configuration
 
@@ -1554,7 +1554,7 @@ Both HTTP consumers accept `POST` requests with supported structured CloudEvents
 | `403` | Event source not allowed |
 | `405` | Unsupported HTTP method |
 | `408` | Request body read timed out |
-| `413` | Request body or event limit exceeded |
+| `413` | Request body, event, or Next.js operation budget limit exceeded |
 | `415` | Unsupported content type |
 | `500` | Callback, execution, or unexpected handler failure |
 
@@ -1827,8 +1827,8 @@ A successful invalidation request is not a substitute for verifying the resultin
 | Media changes do not invalidate related content | Media selection, dependent resource opt-in, supported reference structures, and delivery of the top-level media event |
 | HTTP `401` | Matching signing secrets, timestamp freshness, and unmodified request body |
 | HTTP `403` | Exact configured CloudEvents source |
-| HTTP `400` | Event contract, local schema, required template values, profile conflicts, and operation budget |
-| HTTP `413` | Dispatcher and receiver body/event limits |
+| HTTP `400` | Event contract, local schema, required template values, and profile conflicts |
+| HTTP `413` | Dispatcher and receiver body/event limits, and the Next.js operation budget |
 | HTTP `500` | Callback or executor failures, native cache errors, and sanitized diagnostics |
 | Dispatch returns `skipped` | Target selection and event filters |
 | Dispatch returns `unknown` | Ambiguous transport failure; the receiver may already have acted |
@@ -1837,7 +1837,7 @@ A successful invalidation request is not a substitute for verifying the resultin
 | Cache remains stale after a Payload save | Automatic pre-commit race, delivery failure, cache profile, cache attachment, or deployment coordination |
 | Custom effects run more than once | Persistent application-level idempotency is required |
 
-Use the [local playground](example/README.md) to reproduce integration behavior.
+Use the [local playground](https://github.com/klnap/cache-invalidation/blob/main/example/README.md) to reproduce integration behavior.
 
 ## Public API reference
 

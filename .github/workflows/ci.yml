@@ -80,7 +80,7 @@ jobs:
               if (target.endsWith(".d.ts")) publicDeclarations.push(file);
             }
           }
-          for (const file of ["package/README.md", "package/PERFORMANCE.md", "package/CHANGELOG.md", "package/SECURITY.md", "package/example/README.md", "package/LICENSE"]) {
+          for (const file of ["package/README.md", "package/PERFORMANCE.md", "package/CHANGELOG.md", "package/SECURITY.md", "package/LICENSE"]) {
             if (!files.includes(file)) throw new Error(`Missing packed file: ${file}`);
           }
           const obsolete = /\bcreateCache\b|createRevalidationHandler|normalizeTargets|resolveRevalidationTargets|setRevalidationPluginTarget|resetRevalidationPluginTarget/u;
