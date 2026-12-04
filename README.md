@@ -296,6 +296,72 @@ Without a configured schema, custom event data is `unknown`. Validate it before 
 
 Persistent deduplication and crash-safe processing are application responsibilities.
 
+#### Producer configuration
+
+| Option | Description |
+| --- | --- |
+| `source` | Required stable absolute URI identifying the producer |
+| `dispatcher` | Required object implementing `Dispatcher` |
+
+Each call to `emit()` creates one new CloudEvent and returns a `Promise<DispatchOutcome>`.
+
+It accepts:
+
+| Property | Description |
+| --- | --- |
+| `type` | Required nonempty event type |
+| `data` | Optional JSON-compatible application data |
+| `subject` | Optional event subject |
+| `datacontenttype` | Optional data media type |
+| `dataschema` | Optional schema URI metadata |
+| `extensions` | Optional CloudEvents extension attributes |
+
+The producer generates a new `rev_`-prefixed identifier, a timestamp, and CloudEvents version `1.0`.
+
+Provided data defaults to `application/json` unless another data content type is supplied.
+
+Producer data must consist of JSON-compatible values. Non-finite numbers, cycles, accessors, symbol properties, non-plain records, and unsupported array shapes are rejected.
+
+Extension names must consist of 1–20 lowercase alphanumeric characters and must not replace standard attributes. Values may be strings, booleans, or finite numbers.
+
+Invalid configuration or event input throws.
+
+If a custom dispatcher throws, the producer returns `unknown` with the event's identity because the exception does not establish whether a receiver acted.
+
+A new call to `emit()` creates a new logical event. It is not a retry of an earlier logical event.
+
+#### Custom dispatchers
+
+Applications can implement their own transport or durable delivery policy using the public dispatcher contract:
+
+```ts
+import type {
+  DispatchInput,
+  DispatchOutcome,
+  Dispatcher,
+} from '@klnap/cache-invalidation'
+
+type CustomDispatcher = {
+  dispatch(input: DispatchInput): Promise<DispatchOutcome>
+}
+```
+
+`DispatchInput` contains:
+
+```ts
+{
+  events: readonly CloudEvent[]
+}
+```
+
+A custom dispatcher can be supplied to either the generic producer or the Payload plugin.
+
+Custom dispatchers own their persistence, transport, retry, and delivery guarantees.
+
+There is no implicit default transport or fallback dispatcher.
+
+When durable delivery is required, persist the event itself or sufficient recovery state before performing delivery according to your application's consistency requirements.
+
 ## Payload CMS producer
 
 Import from:
@@ -1212,90 +1278,6 @@ Invalidation does not synchronously regenerate every route, refresh open browser
 
 Those responsibilities belong to Next.js and the hosting environment.
 
-## Framework-independent producer
-
-```ts
-import { createCacheInvalidationProducer } from '@klnap/cache-invalidation'
-
-const producer = createCacheInvalidationProducer({
-  source: 'https://catalog.example.com',
-  dispatcher,
-})
-
-const outcome = await producer.emit({
-  type: 'catalog.product.updated',
-  data: {
-    id: '42',
-  },
-})
-```
-
-### Producer configuration
-
-| Option | Description |
-| --- | --- |
-| `source` | Required stable absolute URI identifying the producer |
-| `dispatcher` | Required object implementing `Dispatcher` |
-
-Each call to `emit()` creates one new CloudEvent and returns a `Promise<DispatchOutcome>`.
-
-It accepts:
-
-| Property | Description |
-| --- | --- |
-| `type` | Required nonempty event type |
-| `data` | Optional JSON-compatible application data |
-| `subject` | Optional event subject |
-| `datacontenttype` | Optional data media type |
-| `dataschema` | Optional schema URI metadata |
-| `extensions` | Optional CloudEvents extension attributes |
-
-The producer generates a new `rev_`-prefixed identifier, a timestamp, and CloudEvents version `1.0`.
-
-Provided data defaults to `application/json` unless another data content type is supplied.
-
-Producer data must consist of JSON-compatible values. Non-finite numbers, cycles, accessors, symbol properties, non-plain records, and unsupported array shapes are rejected.
-
-Extension names must consist of 1–20 lowercase alphanumeric characters and must not replace standard attributes. Values may be strings, booleans, or finite numbers.
-
-Invalid configuration or event input throws.
-
-If a custom dispatcher throws, the producer returns `unknown` with the event's identity because the exception does not establish whether a receiver acted.
-
-A new call to `emit()` creates a new logical event. It is not a retry of an earlier logical event.
-
-### Custom dispatchers
-
-Applications can implement their own transport or durable delivery policy using the public dispatcher contract:
-
-```ts
-import type {
-  DispatchInput,
-  DispatchOutcome,
-  Dispatcher,
-} from '@klnap/cache-invalidation'
-
-type CustomDispatcher = {
-  dispatch(input: DispatchInput): Promise<DispatchOutcome>
-}
-```
-
-`DispatchInput` contains:
-
-```ts
-{
-  events: readonly CloudEvent[]
-}
-```
-
-A custom dispatcher can be supplied to either the generic producer or the Payload plugin.
-
-Custom dispatchers own their persistence, transport, retry, and delivery guarantees.
-
-There is no implicit default transport or fallback dispatcher.
-
-When durable delivery is required, persist the event itself or sufficient recovery state before performing delivery according to your application's consistency requirements.
-
 ## HTTP dispatcher
 
 ```ts
@@ -1472,13 +1454,7 @@ HTTP acceptance means a `2xx` response was received. It does not establish durab
 
 ## Generic HTTP consumer
 
-```ts
-import { createWebhookHandler } from '@klnap/cache-invalidation/consumers/http'
-```
-
-`createWebhookHandler()` authenticates and validates incoming CloudEvents before invoking an application-owned callback.
-
-It is independent of Payload and Next.js.
+`createWebhookHandler()` from `@klnap/cache-invalidation/consumers/http` authenticates and validates incoming CloudEvents before invoking an application-owned callback. The [framework-independent integration](#framework-independent-integration) example shows a minimal receiver; this section documents its options and behavior.
 
 ### Configuration
 
