@@ -4,6 +4,26 @@ Event-driven cache invalidation for independent applications, with CloudEvents, 
 
 > **Pre-1.0:** The public API may change before version 1.0. Pin an exact package version and review the [changelog](CHANGELOG.md) before upgrading. When upgrading producer and consumer applications independently, verify their event and transport compatibility.
 
+## Contents
+
+- [Features](#features)
+- [Installation](#installation)
+- [Architecture](#architecture)
+- [Quick start](#quick-start)
+  - [Payload CMS to Next.js](#payload-cms-to-nextjs)
+  - [Framework-independent integration](#framework-independent-integration)
+- [Payload CMS producer](#payload-cms-producer)
+- [Next.js consumer](#nextjs-consumer)
+- [HTTP dispatcher](#http-dispatcher)
+- [Generic HTTP consumer](#generic-http-consumer)
+- [Event protocol](#event-protocol)
+- [Security and trust](#security-and-trust)
+- [Reliability boundaries](#reliability-boundaries)
+- [Troubleshooting](#troubleshooting)
+- [Public API reference](#public-api-reference)
+- [Performance](#performance)
+- [License](#license)
+
 ## Features
 
 - Framework-independent CloudEvents producers and dispatcher contracts.
