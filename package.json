@@ -57,7 +57,6 @@
     "PERFORMANCE.md",
     "CHANGELOG.md",
     "SECURITY.md",
-    "example/README.md",
     "LICENSE"
   ],
   "scripts": {

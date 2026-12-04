@@ -1839,7 +1839,7 @@ A successful invalidation request is not a substitute for verifying the resultin
 | Cache remains stale after a Payload save | Automatic pre-commit race, delivery failure, cache profile, cache attachment, or deployment coordination |
 | Custom effects run more than once | Persistent application-level idempotency is required |
 
-Use the [local playground](example/README.md) to reproduce integration behavior.
+Use the [local playground](https://github.com/klnap/cache-invalidation/blob/main/example/README.md) to reproduce integration behavior.
 
 ## Public API reference
 

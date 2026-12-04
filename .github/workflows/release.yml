@@ -175,7 +175,7 @@ jobs:
           if (integrity !== release.tarball.integrity) throw new Error("Packed tarball integrity does not match Changesets publish plan.");
           const sha512 = createHash("sha512").update(bytes).digest("hex");
           const files = execFileSync("tar", ["-tzf", tarball], { encoding: "utf8" }).trim().split("\n");
-          const allowedFile = (file) => ["package/package.json", "package/README.md", "package/PERFORMANCE.md", "package/CHANGELOG.md", "package/SECURITY.md", "package/LICENSE", "package/example/README.md"].includes(file) || file.startsWith("package/dist/");
+          const allowedFile = (file) => ["package/package.json", "package/README.md", "package/PERFORMANCE.md", "package/CHANGELOG.md", "package/SECURITY.md", "package/LICENSE"].includes(file) || file.startsWith("package/dist/");
           if (files.some((file) => !allowedFile(file))) throw new Error(`Unexpected tarball file: ${files.find((file) => !allowedFile(file))}`);
           const pkg = JSON.parse(execFileSync("tar", ["-xOf", tarball, "package/package.json"], { encoding: "utf8" }));
           if (pkg.name !== release.name || pkg.version !== release.version) throw new Error("Tarball identity does not match the Changesets release plan.");
@@ -192,7 +192,7 @@ jobs:
               if (target.endsWith(".d.ts")) publicDeclarations.push(file);
             }
           }
-          for (const file of ["package/README.md", "package/PERFORMANCE.md", "package/CHANGELOG.md", "package/SECURITY.md", "package/example/README.md", "package/LICENSE"]) {
+          for (const file of ["package/README.md", "package/PERFORMANCE.md", "package/CHANGELOG.md", "package/SECURITY.md", "package/LICENSE"]) {
             if (!files.includes(file)) throw new Error(`Missing packed file: ${file}`);
           }
           const obsolete = /\bcreateCache\b|createRevalidationHandler|normalizeTargets|resolveRevalidationTargets|setRevalidationPluginTarget|resetRevalidationPluginTarget/u;
