@@ -1554,7 +1554,7 @@ Both HTTP consumers accept `POST` requests with supported structured CloudEvents
 | `403` | Event source not allowed |
 | `405` | Unsupported HTTP method |
 | `408` | Request body read timed out |
-| `413` | Request body or event limit exceeded |
+| `413` | Request body, event, or Next.js operation budget limit exceeded |
 | `415` | Unsupported content type |
 | `500` | Callback, execution, or unexpected handler failure |
 
@@ -1827,8 +1827,8 @@ A successful invalidation request is not a substitute for verifying the resultin
 | Media changes do not invalidate related content | Media selection, dependent resource opt-in, supported reference structures, and delivery of the top-level media event |
 | HTTP `401` | Matching signing secrets, timestamp freshness, and unmodified request body |
 | HTTP `403` | Exact configured CloudEvents source |
-| HTTP `400` | Event contract, local schema, required template values, profile conflicts, and operation budget |
-| HTTP `413` | Dispatcher and receiver body/event limits |
+| HTTP `400` | Event contract, local schema, required template values, and profile conflicts |
+| HTTP `413` | Dispatcher and receiver body/event limits, and the Next.js operation budget |
 | HTTP `500` | Callback or executor failures, native cache errors, and sanitized diagnostics |
 | Dispatch returns `skipped` | Target selection and event filters |
 | Dispatch returns `unknown` | Ambiguous transport failure; the receiver may already have acted |
