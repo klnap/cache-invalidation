@@ -181,7 +181,12 @@ describe('auditSignatures', () => {
       { ok: true, output: '' },
     ]
     let i = 0
-    expect(await auditSignatures(async () => results[i++], { sleep: noSleep })).toBe(2)
+    const next = async () => {
+      const result = results[i++]
+      if (!result) throw new Error('unexpected extra audit attempt')
+      return result
+    }
+    expect(await auditSignatures(next, { sleep: noSleep })).toBe(2)
   })
   test('does not retry an invalid signature', async () => {
     let calls = 0
