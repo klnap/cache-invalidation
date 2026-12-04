@@ -2,8 +2,8 @@
  * A caller that owns the transaction can defer revalidation until commit. It begins deferral, runs its
  * writes, then calls `flush()` after commit or `discard()` after rollback.
  *
- * Changes are deduplicated by (type, collection/global, locale, document, operation) before they are
- * dispatched, so a document in a locale is named once even when several writes in the transaction touched it.
+ * Changes are deduplicated by (type, collection/global, locale, document, operation, before, after) before
+ * they are dispatched. Identical changes are named once; distinct transitions of one document are kept.
  */
 import type { Dispatcher, DispatchOutcome } from '../../../core/types.js'
 import type { CloudEvent } from '../../../core/cloudevents.js'

@@ -687,7 +687,7 @@ Deferral is associated with the exact request-object identity.
 - Register before the participating mutations.
 - Repeated registration while a deferral is active throws.
 - Nested operations using the same request join the active queue.
-- Pending work is deduplicated by resource identity, source, locale, and operation.
+- Pending work is deduplicated only when change type, collection or global slug, locale, document, operation, and before/after snapshots are identical. Two transitions of one document are kept separately, so both the old and new slugs can be invalidated.
 - Flush groups deliveries by dispatcher identity, source, and optional schema URI.
 - Concurrent calls to `flush()` share the in-progress promise.
 - After discard, `flush()` reports `discarded`.
