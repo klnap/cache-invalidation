@@ -64,7 +64,7 @@
     "build": "bun run scripts/build.ts",
     "typecheck": "bun run build && tsc -p tsconfig.json && tsc -p tsconfig.types.json",
     "test": "bun test src tests/unit tests/contract tests/docs",
-    "test:integration": "bun test --timeout=30000 tests/integration/payload-producer.int.test.ts tests/integration/media-dependents.int.test.ts",
+    "test:integration": "bun test --timeout=30000 tests/integration/payload-producer.int.test.ts tests/integration/media-dependents.int.test.ts tests/integration/multi-target-routing.int.test.ts tests/integration/shared-collection-routing.int.test.ts",
     "test:integration:postgres": "bun test --timeout=30000 tests/integration/transaction-postgres.int.test.ts tests/integration/localization-postgres.int.test.ts",
     "test:consumer-smoke": "bun run build && scripts/consumer-smoke.sh",
     "performance:baseline": "bun run scripts/performance-baseline.ts",

@@ -42,25 +42,25 @@ export const prepareEvents = async (
   config: PrepareEventsConfig,
   unknownSchemaBehavior: 'preserve' | 'ignore',
 ): Promise<PreparedEvents> => {
-  const unique = new Map<string, { event: CloudEvent; canonical: string }>()
+  const unique = new Map<string, CloudEvent>()
   for (const event of input) {
     if (config.allowedSources && !config.allowedSources.includes(event.source)) {
       throw new CacheForbiddenError('Disallowed event source')
     }
     const key = `${event.source}\0${event.id}`
-    const canonical = canonicalEvent(event)
     const prior = unique.get(key)
-    if (prior && prior.canonical !== canonical) {
+    // Canonical forms are only needed to compare two events that share an identity.
+    if (prior && canonicalEvent(prior) !== canonicalEvent(event)) {
       throw new CacheSchemaError('Conflicting CloudEvents share the same source and id')
     }
-    if (!prior) unique.set(key, { event, canonical })
+    if (!prior) unique.set(key, event)
   }
 
   const schemas = config.schemas ?? Object.create(null)
   const hasSchemas = Object.keys(schemas).length > 0
   const events: CloudEvent[] = []
   const ignoredEventIds: string[] = []
-  for (const { event } of unique.values()) {
+  for (const event of unique.values()) {
     const schema = Object.hasOwn(schemas, event.type) ? schemas[event.type] : undefined
     if (schema) {
       const data = await validateStandardSchema(schema, event.data)
@@ -107,7 +107,7 @@ export type NormalizeLimits = { maxEvents: number; maxNormalizedBytes: number }
  * (no getters run), enforces the event count and normalized size limits, then applies the
  * CloudEvents envelope rules, so custom ingress meets the same contract as parsed JSON.
  */
-export const normalizeEvents = (value: unknown, limits: NormalizeLimits): readonly CloudEvent[] => {
+export const normalizeEvents = (value: unknown, limits: NormalizeLimits): CloudEvent[] => {
   if (!Array.isArray(value) || Object.getPrototypeOf(value) !== Array.prototype) {
     throw new CacheSchemaError('Normalized events must be an array')
   }
@@ -150,7 +150,7 @@ export const normalizeEvents = (value: unknown, limits: NormalizeLimits): readon
     if (error instanceof TypeError) throw new CacheSchemaError('Invalid normalized event data')
     throw error
   }
-  return markNormalized(events, limits)
+  return events
 }
 
 const withoutData = (raw: object): object => {

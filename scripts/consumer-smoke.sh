@@ -37,14 +37,13 @@ npm install --no-audit --no-fund "$tarball" >/dev/null
 cat > minimal-smoke.mjs <<'JS'
 import assert from 'node:assert/strict'
 import * as core from '@klnap/cache-invalidation'
-import { createWebhookDispatcher } from '@klnap/cache-invalidation/webhooks'
-import { createWebhookHandler } from '@klnap/cache-invalidation/webhooks'
+import { createWebhookDispatcher, createWebhookHandler } from '@klnap/cache-invalidation/webhooks'
 import { createCacheInvalidationProducer } from '@klnap/cache-invalidation'
 import { createServer } from 'node:http'
 import { Readable } from 'node:stream'
 
 assert.equal(typeof core, 'object')
-assert.equal(typeof http, 'function')
+assert.equal(typeof createWebhookDispatcher, 'function')
 assert.equal(typeof core.resourceChangeV1DataSchema['~standard'].validate, 'function')
 assert.equal(await import('next/cache.js').then(() => true, () => false), false)
 assert.equal(await import('payload').then(() => true, () => false), false)
@@ -223,7 +222,7 @@ const cache = defineCache({
   rules: ({ tags }) => ({ 'payload.collection.pages': [tags.pages] }),
 })
 const handler = createCacheInvalidationHandler({
-  config: cache.config,
+  cache,
   secret: 'whsec_c2VjcmV0',
 })
 void cacheProfile
@@ -242,7 +241,7 @@ const cache = defineCache({
   rules: ({ tags }) => ({ 'payload.collection.pages': [tags.pages] }),
 })
 const handler = createCacheInvalidationHandler({
-  config: cache.config,
+  cache,
   secret: 'whsec_c2VjcmV0',
 })
 assert.equal(typeof handler, 'function')
@@ -305,7 +304,7 @@ import { sqliteAdapter } from '@payloadcms/db-sqlite'
 import { buildConfig, getPayload } from 'payload'
 
 assert.equal(typeof defineCache, 'function')
-assert.equal(typeof http, 'function')
+assert.equal(typeof createWebhookDispatcher, 'function')
 assert.equal(typeof resourceChangeV1DataSchema['~standard'].validate, 'function')
 
 const secret = `whsec_${Buffer.from('smoke-secret').toString('base64')}`
@@ -320,7 +319,7 @@ const cache = defineCache({
   }),
 })
 const { tags } = cache
-const POST = createCacheInvalidationHandler({ config: cache.config, secret })
+const POST = createCacheInvalidationHandler({ cache, secret })
 assert.equal(typeof POST, 'function')
 assert.equal(tags.page({ locale: 'en', slug: 'about' }), 'en:page:about')
 assert.throws(() => tags.page({ locale: 'en' }), /missing param\(s\): slug/)

@@ -4,7 +4,7 @@ import { createCacheInvalidationHandler } from '@klnap/cache-invalidation/consum
 const secret = `whsec_${Buffer.from('smoke-secret').toString('base64')}`
 
 const handler = createCacheInvalidationHandler({
-  config: cache.config,
+  cache,
   secret,
   maxBodyBytes: 1024,
 })

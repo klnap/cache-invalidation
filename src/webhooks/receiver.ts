@@ -286,7 +286,7 @@ const parseNativeEvents = (
   contentType: string,
   mediaType: string,
   config: ValidatedWebhookReceiverConfig,
-): readonly CloudEvent[] => {
+): CloudEvent[] => {
   let parsed: unknown
   try {
     parsed = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(body))
@@ -300,10 +300,7 @@ const parseNativeEvents = (
   ) {
     throw new CacheSourceError(`Too many events (max ${config.maxEvents})`)
   }
-  return markNormalized(parseCloudEvents(parsed, contentType), {
-    maxEvents: config.maxEvents,
-    maxNormalizedBytes: config.maxBodyBytes,
-  })
+  return parseCloudEvents(parsed, contentType)
 }
 
 /**
@@ -330,7 +327,9 @@ export const receiveWebhook = async (
   try {
     const body = await readRawBody(request, config.maxBodyBytes, config.bodyTimeoutMs)
     const limits = { maxEvents: config.maxEvents, maxNormalizedBytes: config.maxNormalizedBytes }
-    let events: readonly CloudEvent[]
+    let events: CloudEvent[]
+    // Native bodies are bounded by maxBodyBytes; adapter output by maxNormalizedBytes.
+    let appliedBytes = config.maxBodyBytes
     if (config.adapter) {
       const output = readExtensionResult(
         await runExtension(
@@ -347,6 +346,7 @@ export const receiveWebhook = async (
         true,
       )
       webhookId = output.deliveryId ?? ''
+      appliedBytes = config.maxNormalizedBytes
       events = normalizeEvents(output.events, limits)
     } else {
       webhookId = verifyStandardWebhook(request, body, config.webhook!)
@@ -366,6 +366,7 @@ export const receiveWebhook = async (
           ['forbidden', 'invalid-event', 'unsupported-media-type'],
           false,
         )
+        appliedBytes = config.maxNormalizedBytes
         events = normalizeEvents(output.events, limits)
       } else {
         events = parseNativeEvents(body, contentType, mediaType, config)
@@ -373,6 +374,8 @@ export const receiveWebhook = async (
     }
 
     if (prepare === 'none') {
+      // Only a consumer reads this marker; the callback path skips its cost.
+      markNormalized(events, { maxEvents: config.maxEvents, maxNormalizedBytes: appliedBytes })
       return { ok: true, value: { requestId, webhookId, events, ignoredEventIds: [] } }
     }
     const prepared = await prepareEvents(

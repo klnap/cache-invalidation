@@ -17,6 +17,7 @@ export type {
 } from './producer.js'
 export {
   CacheConfigurationError,
+  CacheForbiddenError,
   CacheRequestError,
   CacheSchemaError,
   CacheSourceError,

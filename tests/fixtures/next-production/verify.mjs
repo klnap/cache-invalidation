@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import { request as httpRequest } from 'node:http'
+import { createHmac } from 'node:crypto'
 import { Webhook } from 'standardwebhooks'
 
 const base = `http://127.0.0.1:${process.argv[2]}`
@@ -132,6 +133,51 @@ const partial = await send('partial')
 assert.equal(partial.status, 500)
 assert.deepEqual(await get('target'), { value: 'new-target' })
 assert.doesNotMatch(await partial.text(), /private index failure/)
+
+// Custom ingress modes through the installed Next.js handler: forged requests must leave the
+// cache untouched, authentic ones must make it fresh. The file holds 'partial-target' while the
+// cache still serves 'new-target'.
+assert.deepEqual(await get('target'), { value: 'new-target' })
+const adapterBody = JSON.stringify({ page: 'target', delivery: 'adapter-1' })
+const adapterRequest = (signature) =>
+  request(`${base}/api/revalidate-adapter`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', 'x-signature': signature },
+    body: adapterBody,
+  })
+assert.equal((await adapterRequest('00'.repeat(32))).status, 401)
+assert.deepEqual(await get('target'), { value: 'new-target' })
+assert.equal(
+  (await adapterRequest(createHmac('sha256', 'adapter-secret').update(adapterBody).digest('hex')))
+    .status,
+  200,
+)
+assert.deepEqual(await get('target'), { value: 'partial-target' })
+
+assert.equal((await request(`${base}/api/mutate`, { method: 'POST' })).status, 200)
+assert.deepEqual(await get('target'), { value: 'partial-target' })
+const decodeSecret = `whsec_${Buffer.from('decode-secret').toString('base64')}`
+const decodeBody = JSON.stringify({ page: 'target' })
+const decodeRequest = (signingSecret) => {
+  const id = `wh_decode_${++deliverySequence}`
+  const timestamp = new Date()
+  return request(`${base}/api/revalidate-decode`, {
+    method: 'POST',
+    headers: {
+      'content-type': 'application/json',
+      'webhook-id': id,
+      'webhook-timestamp': String(Math.floor(timestamp.getTime() / 1000)),
+      'webhook-signature': new Webhook(signingSecret).sign(id, timestamp, decodeBody),
+    },
+    body: decodeBody,
+  })
+}
+assert.equal((await decodeRequest(secret)).status, 401)
+assert.deepEqual(await get('target'), { value: 'partial-target' })
+assert.equal((await decodeRequest(decodeSecret)).status, 200)
+assert.deepEqual(await get('target'), { value: 'new-target' })
+// Restore the state the benchmark below expects (file: 'partial-target').
+assert.equal((await request(`${base}/api/mutate`, { method: 'POST' })).status, 200)
 
 // Measure a real matching Next.js rule, including signed HTTP delivery,
 // revalidateTag execution, and the next cache regeneration. The file mutation

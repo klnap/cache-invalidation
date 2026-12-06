@@ -302,6 +302,26 @@ These are observations of a bounded production fixture, not a general deployment
 
 The packed-candidate measurements are not attributable to the published `0.4.0` artifact.
 
+## 0.5.0 candidate comparison
+
+A controlled comparison of the receiver paths changed by 0.5.0 against the `0.4.3` source tree. Both trees ran on the same host and runtime (Bun 1.4.5, Linux x64, eight exposed logical CPUs), alternating order between trees, with the machine otherwise idle apart from unrelated containers. The numbers are medians of per-run medians and are not comparable with the historical tables above.
+
+| Workload | 0.4.3 | 0.5.0 candidate | Runs |
+| --- | ---: | ---: | ---: |
+| Native receiver with callback (`performance-api`, generic handler), final | 34.2 µs/op | 33.9 µs/op | 6 per tree |
+| The same workload before the two fixes below | 33.4 µs/op | 39.4 µs/op | 6 per tree |
+| Native receiver with callback, isolated loop of 4,000 requests × 15 rounds | 26.8–28.8 µs/op | 27.8–29.3 µs/op | 3 per tree |
+| Next.js handler, unmatched event (`performance-api`, Next.js variant) | 35.3 µs/op | 38.0 µs/op | 5 per tree |
+
+The first comparison found a real regression of about 18–23% on the native callback path. Two causes were fixed before the final numbers:
+
+- De-duplication canonicalized every event; it now canonicalizes only when two events share `(source, id)`, as 0.4.3 did.
+- Marking a batch as already validated (a frozen array in a `WeakMap`) cost several microseconds per request. The marker is now set only when the batch is handed to a consumer, since only a consumer reads it.
+
+After those fixes the callback path is within run-to-run noise of 0.4.3 (single runs spanned 31–54 µs/op on this host). The Next.js handler path is about 7% slower (2.7 µs absolute): it now runs through the shared receiver, the generic preparation step and the common operation runner. No further optimization was attempted; the cost is the price of one preparation pipeline for every ingress mode.
+
+Adapter and decoder paths have no 0.4.3 counterpart and were not benchmarked. Their cost is dominated by the application-owned callback.
+
 ## Isolated microbenchmarks
 
 The isolated baseline used Bun 1.4.4 on Linux x64 with eight exposed logical CPUs.

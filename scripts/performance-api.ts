@@ -101,7 +101,7 @@ const nextCache = defineCache({
   tags: { benchmark: 'benchmark' },
   rules: ({ tags }) => ({ 'benchmark.configured': [tags.benchmark] }),
 })
-const nextHandler = createCacheInvalidationHandler({ config: nextCache.config, secret })
+const nextHandler = createCacheInvalidationHandler({ cache: nextCache, secret })
 const makeRequest = () =>
   new Request('http://localhost/events', {
     method: 'POST',

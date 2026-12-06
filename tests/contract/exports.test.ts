@@ -8,6 +8,7 @@ import {
 const publicExports = {
   '.': [
     'CacheConfigurationError',
+    'CacheForbiddenError',
     'CacheRequestError',
     'CacheSchemaError',
     'CacheSourceError',
@@ -26,8 +27,6 @@ const publicExports = {
   ],
   './producers/payload': [
     'normalizeExcludeFields',
-    'readCacheInvalidationExcludeFields',
-    'resolveExcludeFields',
     'deferCacheInvalidationUntilCommit',
     'cacheInvalidation',
   ],
