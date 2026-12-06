@@ -1763,7 +1763,9 @@ type Logger = {
 }
 ```
 
-Diagnostics include request and delivery metadata, status, and error classification. Logger callback failures do not replace the receiver's response. Payload uses its own logging pipeline.
+Diagnostics include request and delivery metadata, status, and the error class name. Exception messages, secrets, signatures and event bodies are never logged. Logger callback failures do not replace the receiver's response.
+
+The Payload producer logs through Payload's own logger. It records the failing step, the error class and, when present, a short upper-case machine code (for example `Error (ECONNREFUSED)`), never the exception message: messages from Payload, database drivers and your hooks can echo document values, SQL parameters or connection strings. Dispatcher failures are logged by outcome status and error code only. Messages written by this package itself (for example that a previous public state was unavailable) are kept.
 
 ## Custom webhook protocols
 
@@ -1847,50 +1849,194 @@ Bind the event `source` to a verified identity (a checked space, project or tena
 
 Standard Webhooks signs the delivery identifier, timestamp and body, not other headers. The native receiver therefore reads only structured JSON, where all event metadata is inside the signed body. CloudEvents binary mode puts metadata in `ce-*` headers; support it in an adapter only when that adapter's authentication covers those headers.
 
-### External CMS example
+### External CMS examples
 
-A Contentful or Sanity webhook follows the same shape: verify with the provider's SDK, validate the raw payload, and map it to an event type your rules understand.
+Both examples below are complete adapters that run in this repository's tests against signatures produced by the providers' official SDKs ([`tests/fixtures/providers`](tests/fixtures/providers) and [`tests/unit/webhooks/providers.test.ts`](tests/unit/webhooks/providers.test.ts)). The SDKs are development dependencies of this repository only; install the one you need in your application. `valibot` stands in for any Standard Schema library.
+
+What the tests establish about the SDKs (`@contentful/node-apps-toolkit` 4.1.0, `@sanity/webhook` 4.0.4):
+
+| Behavior | Contentful | Sanity |
+| --- | --- | --- |
+| Signed input | Method, path **including the query string**, body and the headers named in `x-contentful-signed-headers` | `${timestamp}.${body}`; nothing else |
+| Freshness | Rejects signatures older than the TTL (throws) but accepts timestamps in the future | None: any old signature stays valid |
+| Timestamp unit | Milliseconds | Milliseconds |
+| Body | Verified as a string; verify the original bytes, not re-serialized JSON | Same |
+
+An adapter therefore has to add what the SDK does not: a future-timestamp check for Contentful, a two-sided freshness check for Sanity, and a requirement that the headers it reads are actually signed.
+
+#### Contentful
 
 ```ts
 import { verifyRequest } from '@contentful/node-apps-toolkit'
+import * as v from 'valibot'
 import type { WebhookAdapter } from '@klnap/cache-invalidation/webhooks'
 
+const payload = v.object({
+  sys: v.object({
+    id: v.pipe(v.string(), v.minLength(1)),
+    space: v.object({ sys: v.object({ id: v.string() }) }),
+    environment: v.object({ sys: v.object({ id: v.string() }) }),
+    revision: v.optional(v.number()),
+    version: v.optional(v.number()),
+    updatedAt: v.optional(v.string()),
+    deletedAt: v.optional(v.string()),
+    contentType: v.optional(v.object({ sys: v.object({ id: v.string() }) })),
+  }),
+})
+
+const OPERATIONS = {
+  'ContentManagement.Entry.publish': 'publish',
+  'ContentManagement.Entry.unpublish': 'unpublish',
+  'ContentManagement.Entry.delete': 'delete',
+} as const
+
 export const contentfulAdapter: WebhookAdapter = ({ method, url, headers, rawBody }) => {
-  const body = new TextDecoder('utf-8', { fatal: true }).decode(rawBody)
-  const verified = verifyRequest(
-    process.env.CONTENTFUL_WEBHOOK_SECRET!,
-    { method, path: new URL(url).pathname, headers: Object.fromEntries(headers), body },
-    60,
-  )
-  if (!verified) return { ok: false, reason: 'unauthorized' }
-  // Validate `body` with your schema, check the space and environment, then map it.
-  const payload = JSON.parse(body) as { sys: { id: string } }
+  let body: string
+  try {
+    body = new TextDecoder('utf-8', { fatal: true }).decode(rawBody)
+  } catch {
+    return { ok: false, reason: 'unauthorized' }
+  }
+
+  // The SDK rejects old signatures but accepts future ones.
+  const timestamp = headers.get('x-contentful-timestamp') ?? ''
+  if (!/^\d+$/.test(timestamp) || Number(timestamp) > Date.now() + 5_000) {
+    return { ok: false, reason: 'unauthorized' }
+  }
+
+  // Only headers named in x-contentful-signed-headers are covered by the signature.
+  const signed = (headers.get('x-contentful-signed-headers') ?? '')
+    .split(',')
+    .map((name) => name.trim().toLowerCase())
+  if (!signed.includes('x-contentful-topic')) return { ok: false, reason: 'unauthorized' }
+
+  const target = new URL(url)
+  try {
+    const authentic = verifyRequest(
+      process.env.CONTENTFUL_WEBHOOK_SECRET!, // 64 characters
+      {
+        method,
+        path: `${target.pathname}${target.search}`,
+        headers: Object.fromEntries(headers),
+        body,
+      },
+      60,
+    )
+    if (!authentic) return { ok: false, reason: 'unauthorized' }
+  } catch {
+    return { ok: false, reason: 'unauthorized' } // expired signature
+  }
+
+  const operation = OPERATIONS[headers.get('x-contentful-topic') as keyof typeof OPERATIONS]
+  if (!operation) return { ok: true, events: [] } // authentic, nothing to invalidate
+
+  let sys: v.InferOutput<typeof payload>['sys']
+  try {
+    sys = v.parse(payload, JSON.parse(body)).sys
+  } catch {
+    return { ok: false, reason: 'invalid-event' }
+  }
+  if (sys.space.sys.id !== 'my-space' || sys.environment.sys.id !== 'master') {
+    return { ok: false, reason: 'forbidden' }
+  }
+  const marker = sys.revision ?? sys.version ?? sys.updatedAt ?? sys.deletedAt
+  if (marker === undefined) return { ok: false, reason: 'invalid-event' }
+
   return {
     ok: true,
     events: [
       {
         specversion: '1.0',
-        id: headers.get('x-contentful-idempotency-key') ?? payload.sys.id,
-        source: 'urn:contentful:my-space:master',
-        type: 'contentful.entry.article',
-        subject: payload.sys.id,
-        data: { id: payload.sys.id },
+        id: `${operation}:${sys.id}:${marker}`, // from the signed body
+        source: 'urn:contentful:my-space:master', // fixed by configuration
+        type: 'contentful.entry.changed',
+        subject: sys.id,
+        data: { id: sys.id, operation, ...(sys.contentType ? { contentType: sys.contentType.sys.id } : {}) },
       },
     ],
   }
 }
 ```
 
-This is a sketch, not a complete secure implementation. Verify these against a real delivery before relying on them:
+Event identity comes from the signed body, so a redelivery has the same `(source, id)` and a new revision a new one. Do not use an idempotency header unless it appears in `x-contentful-signed-headers`.
 
-- Which headers the provider signs. Do not take event identity or authorization from unsigned headers.
-- That the verified request path matches the path your proxy forwards.
-- Freshness. Some provider SDKs reject old signatures but accept timestamps in the future; check both.
-- Deletion and unpublish payloads: they may omit the previous document, so do not assume a previous slug exists.
+Assumptions the tests cannot prove without a hosted delivery: that publish, unpublish and delete payloads carry `sys.id`, `sys.space` and `sys.environment`, and that a deletion tombstone carries `deletedAt` or a revision. The adapter never assumes a previous slug or the full document exists; a rule that needs one must read it from your own data. Confirm the payload shapes with a real delivery before relying on them.
 
-For Sanity, verify with the official `@sanity/webhook` helper against `rawBody`. If you need before/after snapshots, project them in the webhook (`{ "before": before(), "after": after() }`) and map them to Resource Change V1 yourself. The library never invents a previous state the producer did not send.
+#### Sanity
 
-The package ships no CMS-specific adapters and no provider dependencies. Different providers do not have to share event types; map equivalent semantics to one type only when they really are equivalent.
+Configure the webhook projection so the signed body contains what the adapter needs:
+
+```groq
+{ "_id": _id, "_type": _type, "_rev": _rev, "operation": delta::operation() }
+```
+
+```ts
+import { decodeSignatureHeader, isValidSignature, SIGNATURE_HEADER_NAME } from '@sanity/webhook'
+import * as v from 'valibot'
+import type { WebhookAdapter } from '@klnap/cache-invalidation/webhooks'
+
+const payload = v.object({
+  _id: v.pipe(v.string(), v.minLength(1)),
+  _type: v.pipe(v.string(), v.minLength(1)),
+  _rev: v.pipe(v.string(), v.minLength(1)),
+  operation: v.picklist(['create', 'update', 'delete']),
+})
+
+export const sanityAdapter: WebhookAdapter = async ({ headers, rawBody }) => {
+  const header = headers.get(SIGNATURE_HEADER_NAME)
+  if (!header) return { ok: false, reason: 'unauthorized' }
+
+  let body: string
+  try {
+    body = new TextDecoder('utf-8', { fatal: true }).decode(rawBody)
+    // The SDK has no freshness check; enforce one in both directions.
+    const { timestamp } = decodeSignatureHeader(header)
+    if (Math.abs(Date.now() - timestamp) > 5 * 60_000) return { ok: false, reason: 'unauthorized' }
+    if (!(await isValidSignature(body, header, process.env.SANITY_WEBHOOK_SECRET!))) {
+      return { ok: false, reason: 'unauthorized' }
+    }
+  } catch {
+    return { ok: false, reason: 'unauthorized' }
+  }
+
+  let doc: v.InferOutput<typeof payload>
+  try {
+    doc = v.parse(payload, JSON.parse(body))
+  } catch {
+    return { ok: false, reason: 'invalid-event' }
+  }
+
+  return {
+    ok: true,
+    events: [
+      {
+        specversion: '1.0',
+        id: `${doc._id}:${doc._rev}`, // from the signed body
+        source: 'urn:sanity:my-project:production', // fixed by configuration
+        type: 'sanity.document.changed',
+        subject: doc._id,
+        data: { id: doc._id, type: doc._type, operation: doc.operation },
+      },
+    ],
+  }
+}
+```
+
+Sanity's `sanity-project-id`, `idempotency-key` and similar headers are not part of the signature, so the adapter ignores them. The project and dataset are bound to the endpoint and its secret: use one endpoint per project and dataset, and set `allowedSources` on the consumer as a second check.
+
+Assumption to confirm with a hosted delivery: that `delta::operation()` and `_rev` are populated for deletions in your webhook configuration. If you need before and after snapshots, add `"before": before(), "after": after()` to the projection and map them to [Resource Change V1](#resource-change-v1) yourself; the library never invents a previous state.
+
+#### Rules and wiring
+
+```ts
+export const POST = createCacheInvalidationHandler({
+  cache, // rules keyed by 'contentful.entry.changed' and 'sanity.document.changed'
+  adapter: contentfulAdapter,
+  allowedSources: ['urn:contentful:my-space:master'],
+})
+```
+
+The package ships no provider adapters and no provider dependencies. Different providers do not have to share event types; map equivalent semantics to one type only when they really are equivalent.
 
 ## Generic cache consumer
 

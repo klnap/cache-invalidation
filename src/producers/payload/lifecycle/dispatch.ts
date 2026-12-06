@@ -1,5 +1,6 @@
 import type { Dispatcher } from '../../../core/types.js'
 import { changesToRevalidationEvents } from '../schema.js'
+import { describeError, describeOutcomeErrors } from '../diagnostics.js'
 import { revalidationLogError } from './log.js'
 import type { RevalidationChange } from './types.js'
 
@@ -32,13 +33,12 @@ export const postRevalidationChanges = async ({
     const events = changesToRevalidationEvents(changes, source, dataschema)
     const outcome = await dispatcher.dispatch({ events })
     if (outcome.status !== 'accepted') {
-      const errors = outcome.results.flatMap((result) => result.error?.message ?? [])
       revalidationLogError(
         logger,
-        `dispatcher ${outcome.status}${errors.length ? ` · ${errors.join('; ')}` : ''}`,
+        `dispatcher ${outcome.status}${describeOutcomeErrors(outcome.results)}`,
       )
     }
   } catch (error) {
-    revalidationLogError(logger, error instanceof Error ? error.message : String(error))
+    revalidationLogError(logger, describeError(error))
   }
 }

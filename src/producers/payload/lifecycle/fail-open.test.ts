@@ -7,7 +7,10 @@ describe('read errors while building an event', () => {
     const errors: string[] = []
     const logger = { info: () => {}, warn: () => {}, error: (m: string) => errors.push(m) }
     const failing = async () => {
-      throw new Error('database unavailable')
+      throw Object.assign(
+        new Error('connect postgres://admin:hunter2@db/cms failed: row {"email":"a@b.c"}'),
+        { code: 'ECONNREFUSED' },
+      )
     }
     const args = {
       doc: { id: 1, slug: 'a', _status: 'published' },
@@ -49,6 +52,8 @@ describe('read errors while building an event', () => {
         source: 'https://cms.example/revalidation',
       }),
     ).resolves.toBeUndefined()
-    expect(errors.some((m) => m.includes('database unavailable'))).toBe(true)
+    // The failure stays diagnosable (class and machine code) without echoing the message.
+    expect(errors.some((m) => m.includes('Error (ECONNREFUSED)'))).toBe(true)
+    expect(errors.join('\n')).not.toMatch(/hunter2|postgres:|a@b\.c/)
   })
 })

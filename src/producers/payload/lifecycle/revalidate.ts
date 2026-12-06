@@ -7,6 +7,7 @@ import type {
 import type { Dispatcher } from '../../../core/types.js'
 import type { EffectiveModel } from '../effective-config.js'
 import { isLocaleRestoreReq } from '../publish-all/restore-guard.js'
+import { PluginDiagnosticError, describeError } from '../diagnostics.js'
 import { dispatchRevalidationChanges } from './deferred.js'
 import { docsContentEqual } from './doc-content.js'
 import { getOperation, isDraftSave, listLocales } from './helpers.js'
@@ -106,7 +107,9 @@ const run = async (
   for (const locale of locales) {
     const beforeValue = operation === 'create' ? null : previousSnapshot(args, locale)
     if (operation !== 'create' && beforeValue === undefined) {
-      throw new Error(`Public previous state unavailable for ${type}.${slug} (${locale})`)
+      throw new PluginDiagnosticError(
+        `Public previous state unavailable for ${type}.${slug} (${locale})`,
+      )
     }
     const before = beforeValue ? addRepresentationFields(beforeValue, args, locale) : null
     const afterRead = operation === 'delete' ? null : await readPublicSnapshot(args, locale)
@@ -168,11 +171,7 @@ export const runRevalidationHookFailOpen = async (
   try {
     await run(args, dispatcher, options)
   } catch (error) {
-    revalidationLogError(
-      args.req.payload.logger,
-      error instanceof Error ? error.message : String(error),
-      'build',
-    )
+    revalidationLogError(args.req.payload.logger, describeError(error), 'build')
   } finally {
     clearPublicBefore(
       args.req,

@@ -16,6 +16,7 @@ import {
   takePublicBefore,
   toTypedLocale,
 } from '../lifecycle/helpers.js'
+import { PluginDiagnosticError, describeError } from '../diagnostics.js'
 import type { EffectiveModel } from '../effective-config.js'
 import { resolveMediaAffectedLocales } from './resolve-media-affected-locales.js'
 import {
@@ -33,8 +34,7 @@ export type MediaOptions = {
   globals?: Readonly<Record<string, EffectiveModel>>
 }
 
-const errorDetail = (error: unknown): string =>
-  error instanceof Error ? error.message : String(error)
+const errorDetail = describeError
 
 const logResolutionFailures = (
   logger: Parameters<typeof revalidationLogError>[0],
@@ -199,7 +199,8 @@ const updateAfterChange = async (
   const changes: RevalidationChange[] = []
   for (const locale of affectedLocales) {
     const before = takePublicBefore(req, 'collection', collection.slug, mediaId, locale)
-    if (before === undefined) throw new Error(`Public previous media state unavailable (${locale})`)
+    if (before === undefined)
+      throw new PluginDiagnosticError(`Public previous media state unavailable (${locale})`)
     const after = await readPublishedRepresentation(req, collection.slug, mediaId, locale)
     if (!before && !after) continue
     const projectedBefore = before
@@ -297,7 +298,7 @@ export const createRevalidateMediaDependentsBeforeDelete =
       for (const locale of locales) {
         const before = takePublicBefore(req, 'collection', collection.slug, id, locale)
         if (before === undefined)
-          throw new Error(`Public previous media state unavailable (${locale})`)
+          throw new PluginDiagnosticError(`Public previous media state unavailable (${locale})`)
         if (!before) continue
         const projectedBefore = await projectedDependentSnapshot(
           req,

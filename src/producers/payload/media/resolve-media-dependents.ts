@@ -1,5 +1,6 @@
 import type { Payload, PayloadRequest } from 'payload'
 
+import { PluginDiagnosticError } from '../diagnostics.js'
 import {
   hasLocaleData,
   nestedReadRequest,
@@ -118,7 +119,9 @@ export const resolveCollectionDependents = async ({
           (typeof lastId !== 'string' && typeof lastId !== 'number') ||
           (cursor !== undefined && (typeof lastId !== typeof cursor || lastId <= cursor))
         ) {
-          throw new Error(`Payload dependency pagination did not advance for ${ref.slug}`)
+          throw new PluginDiagnosticError(
+            `Payload dependency pagination did not advance for ${ref.slug}`,
+          )
         }
         cursor = lastId
       }

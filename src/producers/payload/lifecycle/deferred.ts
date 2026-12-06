@@ -9,6 +9,7 @@ import type { Dispatcher, DispatchOutcome } from '../../../core/types.js'
 import type { CloudEvent } from '../../../core/cloudevents.js'
 import { changesToRevalidationEvents } from '../schema.js'
 import { postRevalidationChanges } from './dispatch.js'
+import { describeOutcomeErrors } from '../diagnostics.js'
 import { revalidationLogError } from './log.js'
 import type { RevalidationChange } from './types.js'
 
@@ -120,10 +121,9 @@ export const deferCacheInvalidationUntilCommit = (
               try {
                 const outcome = await first.dispatcher.dispatch({ events })
                 if (outcome.status !== 'accepted') {
-                  const errors = outcome.results.flatMap((result) => result.error?.message ?? [])
                   safeLogDeferralError(
                     first.logger,
-                    `dispatcher ${outcome.status}${errors.length ? ` · ${errors.join('; ')}` : ''}`,
+                    `dispatcher ${outcome.status}${describeOutcomeErrors(outcome.results)}`,
                   )
                 }
                 deliveries.push({

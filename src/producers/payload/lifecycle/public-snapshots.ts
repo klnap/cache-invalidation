@@ -10,6 +10,7 @@ import type { PayloadCacheInvalidationOptions } from '../revalidation-custom.js'
 import { isDraftSave, listLocales, toTypedLocale } from './locale.js'
 import { draftVersionsEnabled } from './skip-rules.js'
 import { hasLocalizedDraftStatus, isLocalePublished } from './locale-published.js'
+import { describeError } from '../diagnostics.js'
 import { revalidationLogError } from './log.js'
 import type { RevalidateArgs } from './types.js'
 
@@ -212,11 +213,7 @@ export const createCaptureCollectionPublicBeforeChange =
           operation: args.operation,
         } as unknown as RevalidateArgs)
       } catch (error) {
-        revalidationLogError(
-          args.req.payload.logger,
-          error instanceof Error ? error.message : String(error),
-          'snapshot',
-        )
+        revalidationLogError(args.req.payload.logger, describeError(error), 'snapshot')
       }
     }
     return args.data
@@ -232,11 +229,7 @@ export const createCaptureCollectionPublicBeforeDelete =
       } as unknown as RevalidateArgs
       await readLocalesBeforeWrite(synthetic)
     } catch (error) {
-      revalidationLogError(
-        args.req.payload.logger,
-        error instanceof Error ? error.message : String(error),
-        'snapshot',
-      )
+      revalidationLogError(args.req.payload.logger, describeError(error), 'snapshot')
     }
   }
 
@@ -249,11 +242,7 @@ export const createCaptureGlobalPublicBeforeChange = (): GlobalBeforeChangeHook 
       operation: 'update',
     } as unknown as RevalidateArgs)
   } catch (error) {
-    revalidationLogError(
-      args.req.payload.logger,
-      error instanceof Error ? error.message : String(error),
-      'snapshot',
-    )
+    revalidationLogError(args.req.payload.logger, describeError(error), 'snapshot')
   }
   return args.data
 }
