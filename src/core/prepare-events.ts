@@ -1,6 +1,6 @@
 import { validateCloudEvent, type CloudEvent } from './cloudevents.js'
 import { CacheForbiddenError, CacheSchemaError, CacheSourceError } from './errors.js'
-import { copyJsonValue } from './json-value.js'
+import { copyJsonValue, measureJsonValue } from './json-value.js'
 import { validateStandardSchema, type StandardSchemaMap } from './standard-schema.js'
 
 const MAX_CANONICAL_DEPTH = 64
@@ -101,6 +101,34 @@ export const isNormalizedWithin = (
     applied.maxEvents <= limits.maxEvents &&
     applied.maxNormalizedBytes <= limits.maxNormalizedBytes
   )
+}
+
+const plainBatches = new WeakSet<readonly CloudEvent[]>()
+
+/**
+ * Record that a batch came from `JSON.parse` and the CloudEvents parser: plain data, valid
+ * envelopes, size not yet measured. A consumer measures it instead of copying it again.
+ */
+export const markPlain = (events: CloudEvent[]): readonly CloudEvent[] => {
+  plainBatches.add(events)
+  return events
+}
+
+export const isPlain = (events: readonly CloudEvent[]): boolean => plainBatches.has(events)
+
+/** Apply the event count and normalized size limits to a plain batch without copying it. */
+export const measureEvents = (events: readonly CloudEvent[], limits: NormalizeLimits): void => {
+  if (events.length > limits.maxEvents) {
+    throw new CacheSourceError(`Too many events (max ${limits.maxEvents})`)
+  }
+  const counter = { used: 0 }
+  try {
+    for (const event of events) measureJsonValue(event, counter, limits.maxNormalizedBytes)
+  } catch (error) {
+    if (error instanceof RangeError) throw new CacheSourceError('Normalized events too large')
+    if (error instanceof TypeError) throw new CacheSchemaError('Invalid normalized event data')
+    throw error
+  }
 }
 
 export type NormalizeLimits = { maxEvents: number; maxNormalizedBytes: number }

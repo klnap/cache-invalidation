@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, mock } from 'bun:test'
 import { createHmac } from 'node:crypto'
 import { Webhook } from 'standardwebhooks'
 import type { CloudEvent } from '../../../../src/core/cloudevents.js'
+import { resourceChangeV1DataSchema } from '../../../../src/core/resource-changed-schema.js'
 
 const revalidateTag = mock((_tag: string, _profile: unknown) => {})
 const revalidatePath = mock((_path: string, _type?: string) => {})
@@ -186,5 +187,50 @@ describe('Next.js consumer across ingress modes', () => {
     expect(() => createCacheInvalidationHandler({ cache: {} as never, secret })).toThrow(
       /defineCache/,
     )
+  })
+})
+
+describe('Resource Change V1 for non-Payload event types', () => {
+  const external = defineCache({
+    tags: { product: 'product:[id]' },
+    paths: { product: '/products/[slug]' },
+    schemas: { 'sanity.document.product': resourceChangeV1DataSchema },
+    rules: ({ tags, paths }) => ({
+      'sanity.document.product': { tags: [tags.product], paths: [paths.product] },
+    }),
+  })
+  const change = (data: unknown) =>
+    ({
+      specversion: '1.0',
+      id: 'evt-x',
+      source: 'urn:sanity:p:d',
+      type: 'sanity.document.product',
+      data,
+    }) as CloudEvent
+
+  it('expands before and after snapshots independently, as for Payload events', async () => {
+    const consumer = createNextCacheConsumer({ cache: external })
+    await consumer.consume([
+      change({
+        operation: 'update',
+        before: { id: 'p1', slug: 'old' },
+        after: { id: 'p1', slug: 'new' },
+      }),
+    ])
+    expect(calls()).toEqual({ tags: ['product:p1'], paths: ['/products/new', '/products/old'] })
+  })
+
+  it('does not invent a previous state the producer did not send', async () => {
+    const consumer = createNextCacheConsumer({ cache: external })
+    await consumer.consume([
+      change({ operation: 'create', before: null, after: { id: 'p2', slug: 'fresh' } }),
+    ])
+    expect(calls()).toEqual({ tags: ['product:p2'], paths: ['/products/fresh'] })
+  })
+
+  it('rejects data that is not Resource Change V1 before any invalidation', async () => {
+    const consumer = createNextCacheConsumer({ cache: external })
+    await expect(consumer.consume([change({ id: 'p3' })])).rejects.toThrow()
+    expect(calls()).toEqual({ tags: [], paths: [] })
   })
 })

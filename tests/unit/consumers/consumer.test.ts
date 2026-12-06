@@ -2,6 +2,7 @@ import { describe, expect, it, mock } from 'bun:test'
 import * as v from 'valibot'
 import type { CloudEvent } from '../../../src/core/cloudevents.js'
 import { createCacheConsumer } from '../../../src/consumers/index.js'
+import { copyJsonValue, measureJsonValue } from '../../../src/core/json-value.js'
 import { createWebhookHandler } from '../../../src/webhooks/index.js'
 import { Webhook } from 'standardwebhooks'
 
@@ -254,5 +255,52 @@ describe('createCacheConsumer', () => {
     await expect(
       consumer.consume([event('1', deep(200), 'x.y'), event('1', deep(200), 'x.y')]),
     ).rejects.toThrow()
+  })
+})
+
+describe('measureJsonValue', () => {
+  it('measures exactly what copyJsonValue counts', () => {
+    const samples: unknown[] = [
+      null,
+      true,
+      12.5,
+      'héllo wörld 日本語 😀',
+      [],
+      {},
+      { a: [1, 2, { b: 'x' }], ключ: null, deep: { deeper: { deepest: [true, false] } } },
+      new Array(50).fill('abc'),
+    ]
+    for (const sample of samples) {
+      const copied = { used: 0 }
+      copyJsonValue(sample, { counter: copied })
+      const measured = { used: 0 }
+      measureJsonValue(sample, measured, Number.POSITIVE_INFINITY)
+      expect(measured.used).toBe(copied.used)
+    }
+  })
+
+  it('counts root binary data by its length', () => {
+    const copied = { used: 0 }
+    copyJsonValue(new Uint8Array(7), { allowBytes: true, counter: copied })
+    const measured = { used: 0 }
+    measureJsonValue(new Uint8Array(7), measured, 100)
+    expect(measured.used).toBe(copied.used)
+  })
+
+  it('never exceeds four times the serialized size of plain JSON', () => {
+    const cases: unknown[] = [
+      [1, 1, 1, 1, 1, 1],
+      { a: [0, 0, 0, { b: 1 }], c: true, d: null },
+      new Array(200).fill(7),
+      Object.fromEntries(Array.from({ length: 50 }, (_, i) => [`k${i}`, i % 10])),
+      '\u2028\u00e9\u65e5\ud83d\ude00'.repeat(20),
+      { deep: [[[[[1]]]]], flags: [true, false, null, true, false, null] },
+      { n: 7 },
+    ]
+    for (const sample of cases) {
+      const measured = { used: 0 }
+      measureJsonValue(sample, measured, Number.POSITIVE_INFINITY)
+      expect(measured.used).toBeLessThanOrEqual(4 * JSON.stringify(sample).length)
+    }
   })
 })

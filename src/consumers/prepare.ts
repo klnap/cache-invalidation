@@ -9,6 +9,8 @@ import {
 } from '../core/event-limits.js'
 import {
   isNormalizedWithin,
+  isPlain,
+  measureEvents,
   normalizeEvents,
   prepareEvents,
   type PreparedEvents,
@@ -58,7 +60,14 @@ export const prepareBatch = async (
   schemas: StandardSchemaMap,
   unknownSchemaBehavior: 'preserve' | 'ignore',
 ): Promise<PreparedEvents> => {
-  const normalized = isNormalizedWithin(events, limits) ? events : normalizeEvents(events, limits)
+  let normalized: readonly CloudEvent[] = events
+  if (isNormalizedWithin(events, limits)) {
+    // Already validated under limits at least as strict as these.
+  } else if (isPlain(events)) {
+    measureEvents(events, limits)
+  } else {
+    normalized = normalizeEvents(events, limits)
+  }
   return prepareEvents(
     normalized,
     { allowedSources: limits.allowedSources, schemas },

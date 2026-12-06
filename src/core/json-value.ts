@@ -106,3 +106,50 @@ export const copyJsonValue = (value: unknown, options: JsonCopyOptions = {}): un
 export const assertJsonValue = (value: unknown): void => {
   copyJsonValue(value)
 }
+
+/** UTF-8 byte length without allocating, matching `TextEncoder` for well-formed strings. */
+export const utf8Length = (value: string): number => {
+  let bytes = 0
+  for (let index = 0; index < value.length; index += 1) {
+    const code = value.charCodeAt(index)
+    if (code < 0x80) bytes += 1
+    else if (code < 0x800) bytes += 2
+    else if (code >= 0xd800 && code <= 0xdbff && index + 1 < value.length) {
+      bytes += 4
+      index += 1
+    } else bytes += 3
+  }
+  return bytes
+}
+
+/**
+ * Measure data that is already known to be plain JSON (it came from `JSON.parse`) with the same
+ * rules as {@link copyJsonValue}, without copying it. Throws `RangeError` over the limit.
+ */
+export const measureJsonValue = (
+  value: unknown,
+  counter: { used: number },
+  limit: number,
+  depth = 0,
+): void => {
+  if (depth > MAX_DEPTH) throw new TypeError('Event data is nested too deeply')
+  let cost = 8
+  if (value === null || typeof value === 'boolean') cost = 1
+  else if (typeof value === 'string') cost = utf8Length(value)
+  else if (value instanceof Uint8Array) cost = value.byteLength
+  else if (typeof value === 'object') {
+    cost = 0
+    if (Array.isArray(value)) {
+      for (const item of value) measureJsonValue(item, counter, limit, depth + 1)
+    } else {
+      for (const key of Object.keys(value)) {
+        counter.used += utf8Length(key)
+        if (counter.used > limit)
+          throw new RangeError('Event data exceeds the normalized size limit')
+        measureJsonValue(Reflect.get(value, key), counter, limit, depth + 1)
+      }
+    }
+  }
+  counter.used += cost
+  if (counter.used > limit) throw new RangeError('Event data exceeds the normalized size limit')
+}

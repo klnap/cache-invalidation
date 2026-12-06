@@ -39,6 +39,7 @@ import assert from 'node:assert/strict'
 import * as core from '@klnap/cache-invalidation'
 import { createWebhookDispatcher, createWebhookHandler } from '@klnap/cache-invalidation/webhooks'
 import { createCacheInvalidationProducer } from '@klnap/cache-invalidation'
+import { createCacheConsumer } from '@klnap/cache-invalidation/consumers'
 import { createServer } from 'node:http'
 import { Readable } from 'node:stream'
 
@@ -104,7 +105,19 @@ const outcome = await producer.emit({ type: 'catalog.product.updated', data: { p
 assert.equal(outcome.status, 'accepted')
 assert.equal(observed, 1)
 await new Promise((resolve, reject) => server.close((error) => error ? reject(error) : resolve()))
-console.log('optional peer isolation and installed generic HTTP flow OK')
+const invalidated = []
+const consumer = createCacheConsumer({
+  schemas: { 'catalog.product.updated': core.resourceChangeV1DataSchema },
+  rules: { 'catalog.product.updated': ({ data }) => [{ layer: 'store', value: data.after.id }] },
+  execute: { store: ({ value }) => { invalidated.push(value) } },
+})
+const consumed = await consumer.consume([
+  { specversion: '1.0', id: 'direct-1', source: 'https://catalog.example.com', type: 'catalog.product.updated',
+    data: { operation: 'update', before: null, after: { id: '7' } } },
+])
+assert.equal(consumed.status, 'ok')
+assert.deepEqual(invalidated, ['7'])
+console.log('optional peer isolation, installed generic HTTP flow and framework-free consumer OK')
 JS
 node minimal-smoke.mjs
 cat > consumer.mts <<'TS'

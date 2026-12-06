@@ -304,23 +304,25 @@ The packed-candidate measurements are not attributable to the published `0.4.0` 
 
 ## 0.5.0 candidate comparison
 
-A controlled comparison of the receiver paths changed by 0.5.0 against the `0.4.3` source tree. Both trees ran on the same host and runtime (Bun 1.4.5, Linux x64, eight exposed logical CPUs), alternating order between trees, with the machine otherwise idle apart from unrelated containers. The numbers are medians of per-run medians and are not comparable with the historical tables above.
+A controlled comparison of the receiver paths changed by 0.5.0 against the `0.4.3` source tree. The numbers are not comparable with the historical tables above.
 
-| Workload | 0.4.3 | 0.5.0 candidate | Runs |
-| --- | ---: | ---: | ---: |
-| Native receiver with callback (`performance-api`, generic handler), final | 34.2 µs/op | 33.9 µs/op | 6 per tree |
-| The same workload before the two fixes below | 33.4 µs/op | 39.4 µs/op | 6 per tree |
-| Native receiver with callback, isolated loop of 4,000 requests × 15 rounds | 26.8–28.8 µs/op | 27.8–29.3 µs/op | 3 per tree |
-| Next.js handler, unmatched event (`performance-api`, Next.js variant) | 35.3 µs/op | 38.0 µs/op | 5 per tree |
+Method: Bun 1.4.5, Linux x64, eight exposed logical CPUs, one host, the trees run alternately (six alternating pairs, the order swapped between rounds), `bun run performance:api` in each checkout, per-run medians of 30 samples × 200 operations. The host was not isolated, so single runs vary widely (for example 31–54 µs/op for the same code); compare the median of the run medians, not single runs. To reproduce, check out both versions and alternate `bun run performance:api` (and `bun run performance:receiver`, an isolated 4,000-request loop) between them.
 
-The first comparison found a real regression of about 18–23% on the native callback path. Two causes were fixed before the final numbers:
+| Workload | 0.4.3 | 0.5.0 | Per-run medians, µs/op (0.4.3 / 0.5.0) |
+| --- | ---: | ---: | --- |
+| Native receiver with callback (generic handler) | 33.5 | 34.2 | 34.1 32.5 33.9 30.2 36.2 33.0 / 33.7 32.4 32.3 34.8 39.7 37.1 |
+| Native receiver with callback, isolated loop (three pairs) | 27.2–27.5 | 26.9–30.1 | n/a |
+| Next.js handler, unmatched event | 35.4 | 38.7 | 34.5 47.8 36.0 36.2 33.2 34.7 / 45.5 37.9 38.5 38.9 42.7 37.8 |
+
+The callback path is within run-to-run noise of 0.4.3. The Next.js handler is about 9% slower (about 3 µs absolute): it now runs through the shared receiver, the common preparation step and the operation runner, and a validated batch is marked so the consumer does not copy it again.
+
+The first comparison found real regressions, and three causes were fixed before the final numbers:
 
 - De-duplication canonicalized every event; it now canonicalizes only when two events share `(source, id)`, as 0.4.3 did.
-- Marking a batch as already validated (a frozen array in a `WeakMap`) cost several microseconds per request. The marker is now set only when the batch is handed to a consumer, since only a consumer reads it.
+- Marking a batch as already validated (a frozen array in a `WeakMap`) cost several microseconds on a path that never reads the marker. It is now set only when the batch is handed to a consumer.
+- Re-validating native batches inside a consumer (needed so the consumer's own size limit applies) copied every event and raised the Next.js path by about 48%. Native batches are plain parsed JSON, so the consumer now measures their size without copying them, and skips even that when the body size already proves the batch is within its limit (normalized size is at most four times the body size).
 
-After those fixes the callback path is within run-to-run noise of 0.4.3 (single runs spanned 31–54 µs/op on this host). The Next.js handler path is about 7% slower (2.7 µs absolute): it now runs through the shared receiver, the generic preparation step and the common operation runner. No further optimization was attempted; the cost is the price of one preparation pipeline for every ingress mode.
-
-Adapter and decoder paths have no 0.4.3 counterpart and were not benchmarked. Their cost is dominated by the application-owned callback.
+No further optimization was attempted. Adapter and decoder paths have no 0.4.3 counterpart and were not benchmarked; their cost is dominated by the application-owned callback.
 
 ## Isolated microbenchmarks
 

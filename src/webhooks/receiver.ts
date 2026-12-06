@@ -23,7 +23,12 @@ import {
   CacheSchemaError,
   CacheSourceError,
 } from '../core/errors.js'
-import { markNormalized, normalizeEvents, prepareEvents } from '../core/prepare-events.js'
+import {
+  markNormalized,
+  markPlain,
+  normalizeEvents,
+  prepareEvents,
+} from '../core/prepare-events.js'
 import type { StandardSchemaMap } from '../core/standard-schema.js'
 import type { Logger } from '../core/types.js'
 import { isAbsoluteUri } from '../core/uri.js'
@@ -374,10 +379,18 @@ export const receiveWebhook = async (
 
     if (prepare === 'none') {
       // Only a consumer reads this marker; the callback path skips its cost.
-      // Native batches are not marked: their size is only bounded in raw bytes, so a consumer
-      // re-normalizes them under its own, possibly stricter, limits.
       if (appliedBytes !== undefined) {
+        // Adapter and decoder output was measured against the receiver's limits.
         markNormalized(events, { maxEvents: config.maxEvents, maxNormalizedBytes: appliedBytes })
+      } else {
+        // Native output is plain parsed JSON. Its normalized size is at most four times its body
+        // (a one-digit number costs 8 and needs at least a digit and a delimiter), so a consumer
+        // with a larger limit skips measuring; any other consumer measures it without copying.
+        markNormalized(events, {
+          maxEvents: events.length,
+          maxNormalizedBytes: 4 * body.byteLength,
+        })
+        markPlain(events)
       }
       return { ok: true, value: { requestId, webhookId, events, ignoredEventIds: [] } }
     }

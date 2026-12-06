@@ -10,6 +10,7 @@ Framework-agnostic, standards-based, multi-target event-driven cache invalidatio
 - [Installation](#installation)
 - [Architecture](#architecture)
 - [Quick start](#quick-start)
+  - [How to read the examples](#how-to-read-the-examples)
   - [Payload CMS to Next.js](#payload-cms-to-nextjs)
   - [Framework-independent integration](#framework-independent-integration)
 - [Payload CMS producer](#payload-cms-producer)
@@ -93,6 +94,16 @@ A producer describes a change. A dispatcher delivers the event. A consumer decid
 The root, `/webhooks` and `/consumers` entrypoints do not require Payload or Next.js.
 
 ## Quick start
+
+### How to read the examples
+
+Complete examples were compiled against the package's declarations when 0.5.0 was prepared, and the API shapes they use are pinned by `tests/types/ingress-api.test-d.ts`. The Contentful and Sanity adapters in [External CMS examples](#external-cms-examples) also run in the test suite against signatures from the providers' SDKs.
+
+Three kinds of snippets are not self-contained, and say so by their content:
+
+- **Application-owned names**: `cache`, `secret`, `dispatcher`, `events`, `req`, `payload`, `invalidateProduct`, `invalidateRedisKey`, and imports from `@/…` or `./…` stand for your own modules and values.
+- **Fragments**: a snippet starting with an options object (`custom: { … }`, `filter: { … }`, `tags: { … }`, `excludeFields: [ … ]`) belongs inside the call named in the surrounding text.
+- **Type listings**: signatures and response shapes describe types; they are not runnable code.
 
 ### Payload CMS to Next.js
 
@@ -1705,7 +1716,7 @@ export const webhook = createWebhookHandler({
   },
   async onEvents(events) {
     for (const event of events) {
-      await invalidateProduct(event.data.id)
+      await invalidateProduct(event.data!.id) // present: the schema above rejects missing data
     }
   },
 })
