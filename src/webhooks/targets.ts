@@ -1,9 +1,9 @@
-import type { EventSelector } from '../core/event-selector.js'
+import type { EventFilter } from '../core/event-selector.js'
 
 export type WebhookTarget = {
   url: string
   secret: string
-  filter?: EventSelector
+  filter?: EventFilter
 }
 
 export type WebhookTargetConfig = Record<string, WebhookTarget>
@@ -53,8 +53,10 @@ export const toTargetList = (config: WebhookTargetConfig) => {
         throw new TypeError(`HTTP target "${key}" options must be enumerable data properties`)
       }
     }
-    let filter: EventSelector | undefined
-    if (value.filter !== undefined) {
+    let filter: EventFilter | undefined
+    if (typeof value.filter === 'function') {
+      filter = value.filter as EventFilter
+    } else if (value.filter !== undefined) {
       if (!isPlainRecord(value.filter))
         throw new TypeError(`HTTP target "${key}" filter must be a plain object`)
       for (const property of Reflect.ownKeys(value.filter)) {

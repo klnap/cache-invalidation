@@ -1,8 +1,4 @@
-export {
-  normalizeExcludeFields,
-  readCacheInvalidationExcludeFields,
-  resolveExcludeFields,
-} from './exclude-fields.js'
+export { normalizeExcludeFields } from './exclude-fields.js'
 export {
   deferCacheInvalidationUntilCommit,
   type CacheInvalidationDeferral,
@@ -12,9 +8,10 @@ export {
   cacheInvalidation,
   type MediaPluginConfig,
   type PayloadCacheInvalidationPluginConfig,
-  type PluginSchemaExcludeConfig,
+  type PayloadModelOptions,
 } from './plugin.js'
 export type {
   PayloadCacheInvalidationCustom,
   PayloadCacheInvalidationOptions,
 } from './revalidation-custom.js'
+export type { PayloadModelFilter, PayloadWebhookConfig, PayloadWebhookTarget } from './webhooks.js'

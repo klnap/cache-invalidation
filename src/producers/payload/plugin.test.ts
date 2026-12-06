@@ -14,8 +14,8 @@ describe('readCacheInvalidationCustom', () => {
   })
 
   it('reads options object', () => {
-    expect(readCacheInvalidationCustom({ cacheInvalidation: { hooks: ['afterChange'] } })).toEqual({
-      hooks: ['afterChange'],
+    expect(readCacheInvalidationCustom({ cacheInvalidation: { excludeFields: ['a'] } })).toEqual({
+      excludeFields: ['a'],
     })
   })
 
@@ -171,5 +171,141 @@ describe('cacheInvalidation plugin', () => {
         } as never,
       }),
     ).toThrow('dispatcher must implement Dispatcher')
+  })
+})
+
+describe('cacheInvalidation delivery configuration', () => {
+  const accepted = { dispatch: async () => ({ status: 'accepted' as const, results: [] }) }
+  const webhooks = {
+    targets: {
+      website: {
+        url: 'https://example.test/revalidate',
+        secret: `whsec_${Buffer.from('plugin-test-secret').toString('base64')}`,
+      },
+    },
+  }
+
+  it('requires exactly one of webhooks and dispatcher', () => {
+    expect(() => cacheInvalidation({ source } as never)).toThrow(
+      'exactly one of webhooks or dispatcher',
+    )
+    expect(() => cacheInvalidation({ source, webhooks, dispatcher: accepted } as never)).toThrow(
+      'exactly one of webhooks or dispatcher',
+    )
+    expect(() => cacheInvalidation({ source, webhooks })).not.toThrow()
+    expect(() => cacheInvalidation({ source, dispatcher: accepted })).not.toThrow()
+  })
+
+  it('needs no delivery configuration when disabled', () => {
+    const plugin = cacheInvalidation({ source, enabled: false } as never)
+    const incoming = { collections: [{ slug: 'pages', fields: [] }] } as unknown as Config
+    expect(plugin(incoming)).toBe(incoming)
+  })
+
+  it('builds the native dispatcher from webhooks and validates routing against the config', () => {
+    const pages = [
+      { slug: 'pages', fields: [] },
+      { slug: 'products', fields: [] },
+    ]
+    const incoming = { collections: pages, globals: [] } as unknown as Config
+    const ok = cacheInvalidation({
+      source,
+      collections: true,
+      webhooks: {
+        targets: {
+          website: { ...webhooks.targets.website, filter: { collections: ['pages'] } },
+        },
+      },
+    })
+    expect(ok(incoming)).toBeDefined()
+
+    const unknown = cacheInvalidation({
+      source,
+      collections: true,
+      webhooks: {
+        targets: {
+          website: { ...webhooks.targets.website, filter: { collections: ['missing'] as never } },
+        },
+      },
+    })
+    expect(() => unknown(incoming)).toThrow(/unknown model/)
+
+    const excluded = cacheInvalidation({
+      source,
+      collections: true,
+      exclude: { collections: ['pages'] },
+      webhooks: {
+        targets: { website: { ...webhooks.targets.website, filter: { collections: ['pages'] } } },
+      },
+    })
+    expect(() => excluded(incoming)).toThrow(/excluded model/)
+  })
+
+  it('installs every lifecycle hook for selected models and none for excluded ones', () => {
+    const plugin = cacheInvalidation({
+      source,
+      collections: true,
+      globals: true,
+      exclude: { collections: ['audit'], globals: ['internal'] },
+      dispatcher: accepted,
+    })
+    const config = plugin({
+      collections: [
+        { slug: 'pages', fields: [] },
+        { slug: 'audit', fields: [] },
+        { slug: 'users', fields: [], auth: true },
+      ],
+      globals: [
+        { slug: 'navigation', fields: [] },
+        { slug: 'internal', fields: [] },
+      ],
+    } as unknown as Config) as Config
+    const [pages, audit, users] = config.collections ?? []
+    expect(pages?.hooks?.afterChange).toBeDefined()
+    expect(pages?.hooks?.afterDelete).toBeDefined()
+    expect(pages?.hooks?.beforeDelete).toBeDefined()
+    expect(audit?.hooks?.afterChange).toBeUndefined()
+    expect(users?.hooks?.afterChange).toBeUndefined()
+    expect(config.globals?.[0]?.hooks?.afterChange).toBeDefined()
+    expect(config.globals?.[1]?.hooks?.afterChange).toBeUndefined()
+  })
+
+  it('keeps application hooks and installs media dependency hooks on the upload collection', () => {
+    const own = async () => undefined
+    const plugin = cacheInvalidation({
+      source,
+      dispatcher: accepted,
+      globals: { footer: true },
+    })
+    const config = plugin({
+      collections: [{ slug: 'media', upload: true, fields: [], hooks: { afterChange: [own] } }],
+      globals: [{ slug: 'footer', fields: [] }],
+    } as unknown as Config) as Config
+    const afterChange = config.collections?.[0]?.hooks?.afterChange as unknown[]
+    expect(afterChange[0]).toBe(own)
+    expect(afterChange).toHaveLength(2)
+  })
+
+  it('does not install media hooks when the media collection is excluded', () => {
+    const plugin = cacheInvalidation({
+      source,
+      dispatcher: accepted,
+      exclude: { collections: ['media'] },
+    })
+    const config = plugin({
+      collections: [{ slug: 'media', upload: true, fields: [] }],
+    } as unknown as Config) as Config
+    expect(config.collections?.[0]?.hooks?.afterChange).toBeUndefined()
+  })
+
+  it('rejects the removed hook selection option', () => {
+    const plugin = cacheInvalidation({
+      source,
+      dispatcher: accepted,
+      collections: { pages: { hooks: ['afterChange'] } as never },
+    })
+    expect(() =>
+      plugin({ collections: [{ slug: 'pages', fields: [] }] } as unknown as Config),
+    ).toThrow(/removed in 0\.5\.0/)
   })
 })

@@ -13,7 +13,7 @@ import {
   serializeCloudEvent,
   serializeCloudEventBatch,
 } from '../core/cloudevents.js'
-import { matchesEventSelector } from '../core/event-selector.js'
+import { matchesEventSelector, type EventFilter } from '../core/event-selector.js'
 import type {
   DeliveryStatus,
   Dispatcher,
@@ -282,6 +282,21 @@ const chunkEvents = (
   return result
 }
 
+const selectEvents = (
+  events: readonly CloudEvent[],
+  filter: EventFilter | undefined,
+): CloudEvent[] => {
+  if (filter === undefined) return [...events]
+  if (typeof filter !== 'function') {
+    return events.filter((event) => matchesEventSelector(event, filter))
+  }
+  return events.filter((event) => {
+    const matched: unknown = filter(structuredClone(event))
+    if (typeof matched !== 'boolean') throw new TypeError('target filter must return a boolean')
+    return matched
+  })
+}
+
 const runBounded = async <T, R>(
   items: readonly T[],
   worker: (item: T) => Promise<R>,
@@ -348,29 +363,11 @@ export const createWebhookDispatcher = (config: WebhookDispatcherConfig): Webhoo
         { cause },
       )
     }
-    const filter = target.filter
-      ? Object.freeze({
-          ...(target.filter.source === undefined
-            ? {}
-            : {
-                source: Array.isArray(target.filter.source)
-                  ? Object.freeze([...target.filter.source])
-                  : target.filter.source,
-              }),
-          ...(target.filter.type === undefined
-            ? {}
-            : {
-                type: Array.isArray(target.filter.type)
-                  ? Object.freeze([...target.filter.type])
-                  : target.filter.type,
-              }),
-        })
-      : undefined
     return Object.freeze({
       name: target.name,
       url: target.url,
       secret: target.secret,
-      ...(filter ? { filter } : {}),
+      ...(target.filter ? { filter: target.filter } : {}),
     })
   })
   const targetNames = new Set(allTargets.map(({ name }) => name))
@@ -436,9 +433,20 @@ export const createWebhookDispatcher = (config: WebhookDispatcherConfig): Webhoo
         const jobs = allTargets
           .filter(({ name }) => selected.has(name))
           .flatMap((target): { target: Target; events: CloudEvent[]; tooLarge: boolean }[] => {
-            const events = input.events.filter(
-              (event) => !target.filter || matchesEventSelector(event, target.filter),
-            )
+            let events: CloudEvent[]
+            try {
+              events = selectEvents(input.events, target.filter)
+            } catch {
+              // An undecidable filter is a delivery failure for this target, never a quiet skip.
+              skipped.push({
+                target: target.name,
+                status: 'failed',
+                attempts: 0,
+                eventIds: input.events.map(({ source, id }) => ({ source, id })),
+                error: createDispatchError('FILTER_FAILED', 'target filter failed'),
+              })
+              return []
+            }
             if (events.length === 0) {
               skipped.push({
                 target: target.name,

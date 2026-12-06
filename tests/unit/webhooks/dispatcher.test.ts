@@ -388,3 +388,83 @@ describe('http dispatcher', () => {
     ).toEqual([2, 2, 1])
   })
 })
+
+describe('functional target filters', () => {
+  const targets = (website: unknown, shop: unknown) => ({
+    website: { url: 'https://website.test/hook', secret, filter: website },
+    shop: { url: 'https://shop.test/hook', secret, filter: shop },
+  })
+  const urls = (fetchMock: ReturnType<typeof mock>) =>
+    fetchMock.mock.calls.map(([url]) => String(url))
+
+  it('delivers only the events a predicate selects and sends no request when none match', async () => {
+    const fetchMock = mock(async () => new Response(null, { status: 202 }))
+    globalThis.fetch = fetchMock as unknown as typeof fetch
+    const result = await createWebhookDispatcher({
+      targets: targets(
+        (e: CloudEvent) => e.id === 'rev_a',
+        (e: CloudEvent) => e.id === 'rev_none',
+      ),
+    } as never).dispatch({ events: [event('a'), event('b')] })
+
+    expect(urls(fetchMock)).toEqual(['https://website.test/hook'])
+    expect(result.status).toBe('accepted')
+    expect(result.results.find((r) => r.target === 'shop')).toMatchObject({
+      status: 'skipped',
+      skippedReason: 'no-matching-events',
+    })
+    expect(result.results.find((r) => r.target === 'website')?.eventIds).toEqual([
+      { source: 'urn:test:cms', id: 'rev_a' },
+    ])
+  })
+
+  it('reports a throwing or non-boolean predicate as a target failure, not a skip', async () => {
+    for (const bad of [
+      () => {
+        throw new Error('boom')
+      },
+      () => 'yes',
+      () => undefined,
+    ]) {
+      const fetchMock = mock(async () => new Response(null, { status: 202 }))
+      globalThis.fetch = fetchMock as unknown as typeof fetch
+      const result = await createWebhookDispatcher({
+        targets: targets(undefined, bad),
+      } as never).dispatch({ events: [event('a')] })
+
+      expect(urls(fetchMock)).toEqual(['https://website.test/hook'])
+      expect(result.status).toBe('partial')
+      const shop = result.results.find((r) => r.target === 'shop')
+      expect(shop).toMatchObject({ status: 'failed', attempts: 0 })
+      expect(shop?.error?.code).toBe('FILTER_FAILED')
+      expect(JSON.stringify(result)).not.toContain('boom')
+    }
+  })
+
+  it('isolates predicate mutations from other targets', async () => {
+    const fetchMock = mock(async () => new Response(null, { status: 202 }))
+    globalThis.fetch = fetchMock as unknown as typeof fetch
+    await createWebhookDispatcher({
+      targets: targets(
+        (e: { type: string; data: { operation: string } }) => {
+          e.type = 'tampered'
+          e.data.operation = 'tampered'
+          return true
+        },
+        () => true,
+      ),
+    } as never).dispatch({ events: [event('a')] })
+    for (const [, init] of fetchMock.mock.calls as unknown as [string, RequestInit][]) {
+      expect(String(init.body)).not.toContain('tampered')
+    }
+  })
+
+  it('still accepts selector objects', async () => {
+    const fetchMock = mock(async () => new Response(null, { status: 202 }))
+    globalThis.fetch = fetchMock as unknown as typeof fetch
+    await createWebhookDispatcher({
+      targets: targets({ type: 'payload.collection.pages' }, { type: 'other' }),
+    } as never).dispatch({ events: [event('a')] })
+    expect(urls(fetchMock)).toEqual(['https://website.test/hook'])
+  })
+})

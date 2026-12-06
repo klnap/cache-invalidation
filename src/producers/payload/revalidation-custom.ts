@@ -15,8 +15,10 @@ export type RevalidationFilterContext = {
 
 export type PayloadCacheInvalidationOptions = {
   enabled?: boolean
-  hooks?: Array<'afterChange' | 'afterDelete'>
-  /** Fields ignored only when deciding whether public content changed. */
+  /**
+   * Fields ignored only when deciding whether public content changed. Global, central and local
+   * lists are combined; this is not a redaction or access-control mechanism.
+   */
   excludeFields?: string[]
   filter?: (change: RevalidationFilterContext) => boolean
   projection?: (context: RevalidationProjectionContext) => RevalidationSnapshot
@@ -30,6 +32,15 @@ const readEntry = (custom: unknown): unknown =>
     ? (custom as Record<string, unknown>).cacheInvalidation
     : undefined
 
+/** Lifecycle hook selection was removed in 0.5.0; fail loudly instead of ignoring it. */
+export const assertNoHookSelection = (entry: unknown, where: string): void => {
+  if (entry && typeof entry === 'object' && Object.hasOwn(entry, 'hooks')) {
+    throw new TypeError(
+      `cacheInvalidation: ${where} sets "hooks", which was removed in 0.5.0; the plugin installs every required lifecycle hook. Use "filter" to ignore operations.`,
+    )
+  }
+}
+
 export const readCacheInvalidationCustom = (
   custom: unknown,
 ): PayloadCacheInvalidationCustom | undefined => {
@@ -37,60 +48,4 @@ export const readCacheInvalidationCustom = (
   if (entry === false || entry === true) return entry
   if (!entry || typeof entry !== 'object') return undefined
   return entry as PayloadCacheInvalidationOptions
-}
-
-export type NormalizedPayloadRevalidation = Required<
-  Pick<PayloadCacheInvalidationOptions, 'hooks'>
-> &
-  Omit<PayloadCacheInvalidationOptions, 'hooks' | 'enabled'> & { enabled: boolean }
-
-export const normalizeCollectionRevalidation = (
-  value: true | PayloadCacheInvalidationOptions,
-): NormalizedPayloadRevalidation => {
-  if (value === true) return { enabled: true, hooks: ['afterChange', 'afterDelete'] }
-  return {
-    ...value,
-    enabled: value.enabled ?? true,
-    hooks: value.hooks ?? ['afterChange', 'afterDelete'],
-  }
-}
-
-export const normalizeGlobalRevalidation = (
-  value: true | PayloadCacheInvalidationOptions,
-): NormalizedPayloadRevalidation => {
-  const normalized = normalizeCollectionRevalidation(value)
-  return { ...normalized, hooks: normalized.hooks.filter((hook) => hook === 'afterChange') }
-}
-
-export type NormalizedResourceMap = Record<string, true | PayloadCacheInvalidationOptions>
-
-export const normalizeResourceMap = (
-  central: Record<string, boolean | PayloadCacheInvalidationOptions> | undefined,
-  localResources: readonly { slug: string; custom?: unknown }[],
-): NormalizedResourceMap => {
-  const result: NormalizedResourceMap = Object.create(null) as NormalizedResourceMap
-  for (const [slug, value] of Object.entries(central ?? {})) {
-    if (value === true) result[slug] = true
-    else if (value && typeof value === 'object') result[slug] = { ...value }
-  }
-  for (const resource of localResources) {
-    const local = readCacheInvalidationCustom(resource.custom)
-    if (local === undefined) continue
-    if (local === false) {
-      delete result[resource.slug]
-      continue
-    }
-    const inherited = result[resource.slug]
-    if (local === true) {
-      result[resource.slug] =
-        inherited && inherited !== true ? { ...inherited, enabled: true } : (inherited ?? true)
-      continue
-    }
-    result[resource.slug] = {
-      ...(inherited === true ? {} : (inherited ?? {})),
-      ...local,
-      enabled: local.enabled ?? (inherited !== true ? inherited?.enabled : undefined) ?? true,
-    }
-  }
-  return result
 }

@@ -11,6 +11,7 @@ import {
   discoverMediaReferences,
   type GlobalMediaRef,
   getAtPath,
+  type MediaReferenceOptions,
   mediaIdsEqual,
   resolveMediaId,
 } from './media-references.js'
@@ -22,14 +23,7 @@ type ResolveArgs = {
   req: PayloadRequest
   locales: string[]
   operation?: RevalidationChange['operation']
-  revalidationOptions?: {
-    collections?: Readonly<
-      Record<string, true | import('../revalidation-custom.js').PayloadCacheInvalidationOptions>
-    >
-    globals?: Readonly<
-      Record<string, true | import('../revalidation-custom.js').PayloadCacheInvalidationOptions>
-    >
-  }
+  revalidationOptions?: MediaReferenceOptions
 }
 
 export type MediaDependencyFailure = {

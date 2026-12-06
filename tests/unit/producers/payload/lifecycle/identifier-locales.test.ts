@@ -6,10 +6,7 @@ import {
   readIdentifierAtPath,
   uniqueLocales,
 } from '../../../../../src/producers/payload/lifecycle/identifier-field'
-import {
-  normalizeCollectionRevalidation,
-  readCacheInvalidationCustom,
-} from '../../../../../src/producers/payload/revalidation-custom'
+import { readCacheInvalidationCustom } from '../../../../../src/producers/payload/revalidation-custom'
 
 const localizedProjectsCollection = {
   slug: 'projects',
@@ -18,10 +15,6 @@ const localizedProjectsCollection = {
 } as CollectionConfig
 
 describe('readCacheInvalidationCustom enabled', () => {
-  it('defaults enabled when omitted', () => {
-    expect(normalizeCollectionRevalidation({ enabled: true }).enabled).toBe(true)
-  })
-
   it('returns null when enabled false', () => {
     expect(readCacheInvalidationCustom({ cacheInvalidation: { enabled: false } })).toMatchObject({
       enabled: false,

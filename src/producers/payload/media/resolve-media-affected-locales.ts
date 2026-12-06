@@ -1,6 +1,4 @@
 import type { PayloadRequest } from 'payload'
-import type { ResolveExcludeFieldsInput } from '../exclude-fields.js'
-import { resolveExcludeFields } from '../exclude-fields.js'
 import {
   docsContentEqual,
   getRequestLocale,
@@ -18,33 +16,9 @@ type ResolveArgs = {
   req: PayloadRequest
   mediaId: number | string
   mediaCollectionSlug: string
-  mediaSchemaCustom?: unknown
-  pluginExcludeFields?: readonly string[]
-  pluginCollectionExcludeFields?: ResolveExcludeFieldsInput['pluginCollectionExcludeFields']
-  mediaPluginExcludeFields?: readonly string[]
+  /** Fully combined global, central and local exclusions for the media collection. */
+  excludeFields?: readonly string[]
 }
-
-const buildExcludeOptions = ({
-  mediaSchemaCustom,
-  mediaCollectionSlug,
-  pluginExcludeFields,
-  pluginCollectionExcludeFields,
-  mediaPluginExcludeFields,
-}: Pick<
-  ResolveArgs,
-  | 'mediaSchemaCustom'
-  | 'mediaCollectionSlug'
-  | 'pluginExcludeFields'
-  | 'pluginCollectionExcludeFields'
-  | 'mediaPluginExcludeFields'
->): ResolveExcludeFieldsInput => ({
-  isMediaDependent: true,
-  mediaSchemaCustom,
-  collectionSlug: mediaCollectionSlug,
-  pluginExcludeFields,
-  pluginCollectionExcludeFields,
-  mediaPluginExcludeFields,
-})
 
 /**
  * Which locales need parent revalidation after a media update.
@@ -59,20 +33,8 @@ export const resolveMediaAffectedLocales = async ({
   req,
   mediaId,
   mediaCollectionSlug,
-  mediaSchemaCustom,
-  pluginExcludeFields,
-  pluginCollectionExcludeFields,
-  mediaPluginExcludeFields,
+  excludeFields = [],
 }: ResolveArgs): Promise<string[]> => {
-  const excludeFields = resolveExcludeFields(
-    buildExcludeOptions({
-      mediaSchemaCustom,
-      mediaCollectionSlug,
-      pluginExcludeFields,
-      pluginCollectionExcludeFields,
-      mediaPluginExcludeFields,
-    }),
-  )
   const contentOptions = { excludeFields }
   const sharedExclude = [...new Set([...excludeFields, ...MEDIA_LOCALIZED_KEYS])]
   const sharedOptions = { excludeFields: sharedExclude }
@@ -86,7 +48,7 @@ export const resolveMediaAffectedLocales = async ({
       req,
       doc,
       previousDoc,
-      collection: { slug: 'media' },
+      collection: { slug: mediaCollectionSlug },
     } as RevalidateArgs,
     locales,
   })
@@ -112,7 +74,7 @@ export const resolveMediaAffectedLocales = async ({
       editedLocale === locale
         ? doc
         : ((await req.payload.findByID({
-            collection: 'media',
+            collection: mediaCollectionSlug,
             id: mediaId,
             locale: toTypedLocale(locale),
             fallbackLocale: false,

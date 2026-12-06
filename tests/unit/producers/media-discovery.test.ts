@@ -50,7 +50,10 @@ const config = {
 } as never
 
 describe('discoverMediaReferences', () => {
-  const refs = discoverMediaReferences(config, 'media')
+  const refs = discoverMediaReferences(config, 'media', {
+    collections: { posts: {} },
+    globals: { home: {} },
+  })
   const collectionPaths = refs
     .filter((r) => r.type === 'collection')
     .map((r) => r.type === 'collection' && `${r.slug}:${r.wherePath}`)
@@ -79,8 +82,10 @@ describe('discoverMediaReferences', () => {
     expect(collectionPaths.join()).not.toMatch(/self|layout|either|other/)
   })
 
-  it('includes only collections and globals that opted in', () => {
+  it('includes only models active in the effective configuration, never re-reading local custom', () => {
+    // `custom.cacheInvalidation: true` on a collection does not activate it by itself here.
     expect(collectionPaths.join()).not.toMatch(/pages:|off:/)
+    expect(discoverMediaReferences(config, 'media', { collections: {}, globals: {} })).toEqual([])
     expect(globalPaths).toEqual(['home:seo.og'])
   })
 
