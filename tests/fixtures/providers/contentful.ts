@@ -88,16 +88,21 @@ export const createContentfulAdapter = (options: ContentfulAdapterOptions): Webh
       return { ok: false, reason: 'forbidden' }
     }
 
-    // Identity comes from the signed body, never from an unsigned header.
+    // Identity: a provider-defined idempotency key, but only when the signature covers it.
+    // Otherwise it is derived from the signed body. Unsigned headers are never used.
+    const signedKey = signed.has('x-contentful-idempotency-key')
+      ? headers.get('x-contentful-idempotency-key')
+      : null
     const marker = sys.revision ?? sys.version ?? sys.updatedAt ?? sys.deletedAt
-    if (marker === undefined) return { ok: false, reason: 'invalid-event' }
+    if (!signedKey && marker === undefined) return { ok: false, reason: 'invalid-event' }
+    const id = signedKey ?? `${operation}:${sys.id}:${marker}`
 
     return {
       ok: true,
       events: [
         {
           specversion: '1.0',
-          id: `${operation}:${sys.id}:${marker}`,
+          id,
           source: `urn:contentful:${options.spaceId}:${options.environmentId}`,
           type: 'contentful.entry.changed',
           subject: sys.id,

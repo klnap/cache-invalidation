@@ -1,45 +1,42 @@
 # @klnap/cache-invalidation
 
-Framework-agnostic, standards-based, multi-target event-driven cache invalidation with first-class Payload CMS and Next.js integrations.
+Framework-agnostic, standards-based, multi-target event-driven cache invalidation, with first-class Payload CMS and Next.js integrations.
 
-> **Pre-1.0:** The public API may change before version 1.0. Pin an exact package version and review the [changelog](CHANGELOG.md) before upgrading. When upgrading producer and consumer applications independently, verify their event and transport compatibility. Upgrading from 0.4? Read [Upgrading from 0.4](#upgrading-from-04).
+> **Pre-1.0:** The public API may change before version 1.0. Pin an exact package version and review the [changelog](CHANGELOG.md) before upgrading. When upgrading producer and consumer applications independently, verify their event and transport compatibility. Coming from 0.4? See [Upgrading from 0.4](#upgrading-from-04).
+
+## Overview
+
+- **One event contract.** Every producer emits [CloudEvents 1.0](https://cloudevents.io/); every consumer reads them. Producers never name cache tags, and consumers never depend on how an event travelled.
+- **Payload CMS producer.** Detects public content changes (drafts, publication, localization, media dependencies) and routes each model to the applications that need it.
+- **Signed webhooks.** A dispatcher sends [Standard Webhooks](https://www.standardwebhooks.com/); a receiver authenticates native requests itself, or delegates to a decoder or an application-owned adapter for other providers such as Sanity and Contentful.
+- **Consumers.** A type-safe Next.js consumer (tags, paths, profiles), and a framework-independent consumer with your own executors. Both accept events over HTTP or directly.
+
+The package does not provide a cache store, durable message queue, event broker, or workflow engine.
 
 ## Contents
 
-- [Features](#features)
 - [Installation](#installation)
 - [Architecture](#architecture)
 - [Quick start](#quick-start)
-  - [How to read the examples](#how-to-read-the-examples)
   - [Payload CMS to Next.js](#payload-cms-to-nextjs)
-  - [Framework-independent integration](#framework-independent-integration)
+  - [Any producer to any consumer](#any-producer-to-any-consumer)
 - [Payload CMS producer](#payload-cms-producer)
-- [Next.js consumer](#nextjs-consumer)
-- [Webhook dispatcher](#webhook-dispatcher)
-- [Webhook receiver](#webhook-receiver)
-- [Custom webhook protocols](#custom-webhook-protocols)
+- [Generic producer](#generic-producer)
+- [Webhooks](#webhooks)
+  - [Webhook dispatcher](#webhook-dispatcher)
+  - [Webhook receiver](#webhook-receiver)
+  - [Decoders](#decoders)
+  - [Adapters](#adapters)
 - [Generic cache consumer](#generic-cache-consumer)
+- [Next.js consumer](#nextjs-consumer)
+- [External CMS examples](#external-cms-examples)
 - [Event protocol](#event-protocol)
-- [Security and trust](#security-and-trust)
-- [Reliability boundaries](#reliability-boundaries)
+- [Security and reliability](#security-and-reliability)
 - [Troubleshooting](#troubleshooting)
 - [Upgrading from 0.4](#upgrading-from-04)
 - [Public API reference](#public-api-reference)
 - [Performance](#performance)
 - [License](#license)
-
-## Features
-
-- CloudEvents 1.0 as the single event contract, independent of producer, transport and cache.
-- Native Payload CMS producer with public-snapshot change detection, drafts, localization and media dependencies.
-- Multi-target delivery: route each Payload model, or any event, to the applications that care about it.
-- Signed [Standard Webhooks](https://www.standardwebhooks.com/) delivery with batching, retries and structured outcomes.
-- Three authentication modes for incoming webhooks: native, native with a custom payload decoder, or a fully application-owned adapter (Sanity, Contentful, any HMAC or SDK-verified provider).
-- Framework-independent cache consumer with application-owned executors and direct, HTTP-free consumption.
-- Declarative, type-safe Next.js cache tags and paths with automatic previous/current invalidation.
-- Bounded request processing, cooperative cancellation and honest partial-failure reporting.
-
-The package does not provide a cache store, durable message queue, event broker, or workflow engine.
 
 ## Installation
 
@@ -72,38 +69,33 @@ The package is ESM. Bun is used for repository development but is not required b
 Three independent dimensions: where an event comes from, how it travels, and which cache it invalidates.
 
 ```text
-Event sources                 Transport                      Consumers
--------------                 ---------                      ---------
-Payload plugin ----+                                  +--> Next.js cache (tags, paths)
-Generic producer --+--> CloudEvents --> Dispatcher ---+--> Generic consumer (your executors)
-External CMS ------+                    (signed HTTP   +--> Your callback
-(via your adapter)                       or your own)
-                                                       direct consume(events), no HTTP
+Producers                    Transport                          Consumers
+---------                    ---------                          ---------
+Payload plugin  --+                                        +--> Next.js consumer
+Generic producer -+--> CloudEvents --> Webhook dispatcher -+      (tags, paths)
+                  |                    or your own transport+--> Generic consumer
+                  |                                        |      (your executors)
+External CMS -----+--> Webhook receiver: native, decoder   +--> Your callback
+(Sanity, Contentful)    or your adapter --> CloudEvents
+                                                                 direct consume(events),
+                                                                 no HTTP
 ```
 
-A producer describes a change. A dispatcher delivers the event. A consumer decides which of its own cache resources need invalidation. CloudEvents is the only contract between them; producers never name cache tags, and consumers never depend on how an event travelled.
+A native producer reaches a native receiver through the dispatcher. An external CMS does not use the dispatcher: its webhook enters through the receiver, where an authenticated decoder or an application-owned adapter turns it into CloudEvents. After that, every path is identical: shared validation, rule matching, planning and execution.
 
 | Entrypoint | Responsibility |
 | --- | --- |
 | `@klnap/cache-invalidation` | CloudEvents, generic producer, dispatcher contracts, event selectors, Resource Change V1, errors, delivery outcomes |
 | `@klnap/cache-invalidation/producers/payload` | Payload CMS plugin and transaction deferral |
-| `@klnap/cache-invalidation/webhooks` | Webhook dispatcher and receiver, including custom decoders and adapters |
+| `@klnap/cache-invalidation/webhooks` | Webhook dispatcher and receiver, including decoders and adapters |
 | `@klnap/cache-invalidation/consumers` | Framework-independent cache consumer |
 | `@klnap/cache-invalidation/consumers/next` | Next.js cache definitions, native consumer and Route Handler |
 
 The root, `/webhooks` and `/consumers` entrypoints do not require Payload or Next.js.
 
+Snippets that use `cache`, `secret`, `dispatcher`, `events`, `payload`, `invalidateProduct` and similar names, or imports such as `@/cache`, refer to your own application code. A snippet that starts with an options object (`custom: { … }`, `filter: { … }`) is a fragment of the call described next to it.
+
 ## Quick start
-
-### How to read the examples
-
-Complete examples were compiled against the package's declarations when 0.5.0 was prepared, and the API shapes they use are pinned by `tests/types/ingress-api.test-d.ts`. The Contentful and Sanity adapters in [External CMS examples](#external-cms-examples) also run in the test suite against signatures from the providers' SDKs.
-
-Three kinds of snippets are not self-contained, and say so by their content:
-
-- **Application-owned names**: `cache`, `secret`, `dispatcher`, `events`, `req`, `payload`, `invalidateProduct`, `invalidateRedisKey`, and imports from `@/…` or `./…` stand for your own modules and values.
-- **Fragments**: a snippet starting with an options object (`custom: { … }`, `filter: { … }`, `tags: { … }`, `excludeFields: [ … ]`) belongs inside the call named in the surrounding text.
-- **Type listings**: signatures and response shapes describe types; they are not runnable code.
 
 ### Payload CMS to Next.js
 
@@ -235,8 +227,6 @@ const nextConfig: NextConfig = {
 export default nextConfig
 ```
 
-Configure additional Next.js options, including `partialPrefetching`, according to your application's Next.js version and requirements. They are not cache-invalidation package options.
-
 #### 6. Verify invalidation
 
 Load a product page to populate its cache. Update and publish the product in Payload, then revisit the page after the invalidation request has been processed.
@@ -247,11 +237,9 @@ Automatic Payload delivery is asynchronous and best effort. It is not a database
 
 A successful webhook response does not imply that every affected route has already regenerated.
 
-### Framework-independent integration
+### Any producer to any consumer
 
-Neither Payload nor Next.js is required.
-
-Create a producer in the application that owns the data:
+Neither Payload nor Next.js is required. The application that owns the data emits events:
 
 ```ts
 import { createCacheInvalidationProducer } from '@klnap/cache-invalidation'
@@ -264,9 +252,7 @@ export const producer = createCacheInvalidationProducer({
       website: {
         url: process.env.CACHE_INVALIDATION_URL!,
         secret: process.env.CACHE_INVALIDATION_SECRET!,
-        filter: {
-          type: 'catalog.product.updated',
-        },
+        filter: { type: 'catalog.product.updated' },
       },
     },
   }),
@@ -274,117 +260,48 @@ export const producer = createCacheInvalidationProducer({
 
 const outcome = await producer.emit({
   type: 'catalog.product.updated',
-  data: {
-    id: '42',
-  },
+  data: { id: '42' },
 })
 ```
 
-In the receiving application:
+The receiving application maps events to its own cache operations and mounts the handler wherever it serves requests:
 
 ```ts
+import * as v from 'valibot'
+import { createCacheConsumer } from '@klnap/cache-invalidation/consumers'
 import { createWebhookHandler } from '@klnap/cache-invalidation/webhooks'
-import { invalidateApplicationCache } from './cache'
+import { invalidateProductCache } from './cache'
+
+const consumer = createCacheConsumer({
+  schemas: { 'catalog.product.updated': v.object({ id: v.string() }) },
+  allowedSources: ['https://catalog.example.com'],
+  rules: {
+    'catalog.product.updated': ({ data }) => [{ layer: 'store', value: data.id }],
+  },
+  execute: {
+    store: async ({ value }) => invalidateProductCache(String(value)),
+  },
+})
 
 export const webhook = createWebhookHandler({
   secret: process.env.CACHE_INVALIDATION_SECRET!,
-  allowedSources: ['https://catalog.example.com'],
-  async onEvents(events) {
-    await invalidateApplicationCache(events)
-  },
+  consumer,
 })
-```
 
-`invalidateApplicationCache` is application-owned.
-
-The returned handler accepts a standard `Request` and returns a `Promise<Response>`. Mount it in your server or framework.
-
-For example, using Bun:
-
-```ts
 Bun.serve({
   port: 8080,
   fetch(request) {
     if (new URL(request.url).pathname !== '/events') {
       return new Response('Not found', { status: 404 })
     }
-
     return webhook(request)
   },
 })
 ```
 
-Configure the producer to send events to the receiving application's `/events` endpoint.
+`invalidateProductCache` is application-owned. The handler takes a standard `Request` and returns a `Promise<Response>`, so it mounts in any server or framework. For a plain callback instead of a consumer, pass `onEvents`; see [Webhook receiver](#webhook-receiver).
 
-Without a configured schema, custom event data is `unknown`. Validate it before using it in application-specific operations.
-
-Persistent deduplication and crash-safe processing are application responsibilities.
-
-#### Producer configuration
-
-| Option | Description |
-| --- | --- |
-| `source` | Required stable absolute URI identifying the producer |
-| `dispatcher` | Required object implementing `Dispatcher` |
-
-Each call to `emit()` creates one new CloudEvent and returns a `Promise<DispatchOutcome>`.
-
-It accepts:
-
-| Property | Description |
-| --- | --- |
-| `type` | Required nonempty event type |
-| `data` | Optional JSON-compatible application data |
-| `subject` | Optional event subject |
-| `datacontenttype` | Optional data media type |
-| `dataschema` | Optional schema URI metadata |
-| `extensions` | Optional CloudEvents extension attributes |
-
-The producer generates a new `rev_`-prefixed identifier, a timestamp, and CloudEvents version `1.0`.
-
-Provided data defaults to `application/json` unless another data content type is supplied.
-
-Producer data must consist of JSON-compatible values. Non-finite numbers, cycles, accessors, symbol properties, non-plain records, and unsupported array shapes are rejected.
-
-Extension names must consist of 1–20 lowercase alphanumeric characters and must not replace standard attributes. Values may be strings, booleans, or finite numbers.
-
-Invalid configuration or event input throws.
-
-If a custom dispatcher throws, the producer returns `unknown` with the event's identity because the exception does not establish whether a receiver acted.
-
-A new call to `emit()` creates a new logical event. It is not a retry of an earlier logical event.
-
-#### Custom dispatchers
-
-Applications can implement their own transport or durable delivery policy using the public dispatcher contract:
-
-```ts
-import type {
-  DispatchInput,
-  DispatchOutcome,
-  Dispatcher,
-} from '@klnap/cache-invalidation'
-
-type CustomDispatcher = {
-  dispatch(input: DispatchInput): Promise<DispatchOutcome>
-}
-```
-
-`DispatchInput` contains:
-
-```ts
-{
-  events: readonly CloudEvent[]
-}
-```
-
-A custom dispatcher can be supplied to the generic producer or, with `dispatcher`, to the Payload plugin (instead of `webhooks`).
-
-Custom dispatchers own their persistence, transport, retry, and delivery guarantees.
-
-There is no implicit default transport or fallback dispatcher.
-
-When durable delivery is required, persist the event itself or sufficient recovery state before performing delivery according to your application's consistency requirements.
+Persistent deduplication and crash-safe processing are application responsibilities; see [Security and reliability](#security-and-reliability).
 
 ## Payload CMS producer
 
@@ -567,36 +484,69 @@ Targets are validated against the effective configuration when the Payload confi
 
 #### Functional filters
 
-When model filtering is not enough, for example several websites sharing one collection, pass a synchronous predicate:
+When model filtering is not enough, for example when several websites share a collection, pass a synchronous predicate:
 
 ```ts
-targets: {
-  siteA: { url, secret, filter: (event) => belongsTo(event, 'a') },
-  siteB: { url, secret, filter: (event) => belongsTo(event, 'b') },
-}
-```
+import type { CloudEvent } from '@klnap/cache-invalidation'
 
-The predicate is application code and must be deterministic and free of side effects. It receives a private copy of the event, so it cannot affect other targets. A predicate that throws or returns a non-boolean fails that target with `FILTER_FAILED`; the event is not skipped silently and other targets proceed.
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === 'object' && value !== null && !Array.isArray(value)
 
-A document can move between sites, and then both sites need an invalidation: the old one to drop stale content and the new one to refresh. Check both snapshots:
+const siteOf = (snapshot: unknown): string | undefined =>
+  isRecord(snapshot) && typeof snapshot.site === 'string' ? snapshot.site : undefined
 
-```ts
-const belongsTo = (event: Readonly<CloudEvent>, site: string) => {
-  const { before, after } = event.data as {
-    before: { site?: string } | null
-    after: { site?: string } | null
+const SHARED = ['payload.collection.pages', 'payload.collection.posts']
+
+export const belongsToSite =
+  (site: string) =>
+  (event: Readonly<CloudEvent>): boolean => {
+    const data: unknown = event.data
+    if (!isRecord(data)) return false // missing or malformed: not for this site
+
+    // A shared model's own event: previous or current membership.
+    if (SHARED.includes(event.type)) {
+      return siteOf(data.before) === site || siteOf(data.after) === site
+    }
+
+    // A media event: supported affected resources that currently belong to the site.
+    if (event.type === 'payload.collection.media' && Array.isArray(data.affected)) {
+      return data.affected.some(
+        (entry: unknown) =>
+          isRecord(entry) &&
+          typeof entry.type === 'string' &&
+          SHARED.includes(entry.type) &&
+          siteOf(entry.data) === site,
+      )
+    }
+    return false
   }
-  return before?.site === site || after?.site === site
+```
+
+```ts
+webhooks: {
+  targets: {
+    siteA: { url: process.env.SITE_A_URL!, secret: process.env.SITE_A_SECRET!, filter: belongsToSite('a') },
+    siteB: { url: process.env.SITE_B_URL!, secret: process.env.SITE_B_SECRET!, filter: belongsToSite('b') },
+  },
 }
 ```
 
-| Operation | Snapshots |
+The predicate is application code, so it must be deterministic and free of side effects. It receives a private copy of the event, so it cannot affect other targets. A predicate that throws or returns a non-boolean fails that target with `FILTER_FAILED`; the event is not skipped silently, and the other targets are delivered as usual.
+
+A document can move between sites, and then both sites need an invalidation: the old one to drop stale content and the new one to refresh. That is why the predicate checks both snapshots:
+
+| Operation | Snapshots in the event |
 | --- | --- |
 | Create | `after` only |
-| Update | `before` and `after` |
-| Delete or unpublish | `before` only |
+| Update | `before` and `after` (a move changes `site` between them) |
+| Delete | `before` only |
+| Unpublish | `before` (the published state) and `after: null` |
 
-The predicate can only read what the event contains. If it routes on a field, `projection` must keep that field. The library never queries additional private data to satisfy a predicate.
+A media event lists the dependent documents under `data.affected`, with their current public state only. A document that left a site is therefore not announced to that site by the media event; it was announced when it moved.
+
+The predicate can only read what the event contains. If it routes on `site`, each model's `projection` must keep that field, or neither check can see it. The library never queries additional private data to satisfy a predicate.
+
+The repository's tests exercise this predicate against real Payload and real receivers for create, update, move, delete, unpublish and media changes ([fixture](https://github.com/klnap/cache-invalidation/blob/main/tests/fixtures/routing/site-filter.ts), [integration test](https://github.com/klnap/cache-invalidation/blob/main/tests/integration/shared-collection-routing.int.test.ts)).
 
 ### Public snapshots
 
@@ -936,6 +886,571 @@ Each delivery record contains the source, optional schema URI, generated CloudEv
 The helper is process-local. It does not resolve database transaction outcomes, persist events, guarantee process survival, or provide an outbox.
 
 A dispatch failure after a confirmed commit does not undo the committed mutation.
+
+## Generic producer
+
+A producer emits CloudEvents from any application, without Payload. The [quick start](#any-producer-to-any-consumer) shows one.
+
+##### Producer configuration
+
+| Option | Description |
+| --- | --- |
+| `source` | Required stable absolute URI identifying the producer |
+| `dispatcher` | Required object implementing `Dispatcher` |
+
+Each call to `emit()` creates one new CloudEvent and returns a `Promise<DispatchOutcome>`.
+
+It accepts:
+
+| Property | Description |
+| --- | --- |
+| `type` | Required nonempty event type |
+| `data` | Optional JSON-compatible application data |
+| `subject` | Optional event subject |
+| `datacontenttype` | Optional data media type |
+| `dataschema` | Optional schema URI metadata |
+| `extensions` | Optional CloudEvents extension attributes |
+
+The producer generates a new `rev_`-prefixed identifier, a timestamp, and CloudEvents version `1.0`.
+
+Provided data defaults to `application/json` unless another data content type is supplied.
+
+Producer data must consist of JSON-compatible values. Non-finite numbers, cycles, accessors, symbol properties, non-plain records, and unsupported array shapes are rejected.
+
+Extension names must consist of 1–20 lowercase alphanumeric characters and must not replace standard attributes. Values may be strings, booleans, or finite numbers.
+
+Invalid configuration or event input throws.
+
+If a custom dispatcher throws, the producer returns `unknown` with the event's identity because the exception does not establish whether a receiver acted.
+
+A new call to `emit()` creates a new logical event. It is not a retry of an earlier logical event.
+
+##### Custom dispatchers
+
+Applications can implement their own transport or durable delivery policy using the public dispatcher contract:
+
+```ts
+import type {
+  DispatchInput,
+  DispatchOutcome,
+  Dispatcher,
+} from '@klnap/cache-invalidation'
+
+type CustomDispatcher = {
+  dispatch(input: DispatchInput): Promise<DispatchOutcome>
+}
+```
+
+`DispatchInput` contains:
+
+```ts
+{
+  events: readonly CloudEvent[]
+}
+```
+
+A custom dispatcher can be supplied to the generic producer or, with `dispatcher`, to the Payload plugin (instead of `webhooks`).
+
+Custom dispatchers own their persistence, transport, retry, and delivery guarantees.
+
+There is no implicit default transport or fallback dispatcher.
+
+When durable delivery is required, persist the event itself or sufficient recovery state before performing delivery according to your application's consistency requirements.
+
+## Webhooks
+
+Webhooks are the HTTP transport: a dispatcher that signs and sends events, and a receiver that authenticates and reads them. Both live in `@klnap/cache-invalidation/webhooks`.
+
+### Webhook dispatcher
+
+```ts
+import { createWebhookDispatcher } from '@klnap/cache-invalidation/webhooks'
+```
+
+#### Named targets
+
+```ts
+const dispatcher = createWebhookDispatcher({
+  targets: {
+    website: {
+      url: 'https://www.example.com/api/invalidate',
+      secret: process.env.WEBSITE_WEBHOOK_SECRET!,
+    },
+    catalog: {
+      url: 'https://catalog.example.com/api/invalidate',
+      secret: process.env.CATALOG_WEBHOOK_SECRET!,
+      filter: {
+        type: [
+          'payload.collection.products',
+          'payload.collection.categories',
+        ],
+      },
+    },
+  },
+})
+```
+
+Each target requires a destination URL and signing secret.
+
+Without a filter, a target receives every selected event.
+
+Filters match exact CloudEvents `source` and `type` attributes:
+
+```ts
+filter: {
+  source: 'https://cms.example.com',
+  type: [
+    'payload.collection.products',
+    'payload.collection.categories',
+  ],
+}
+```
+
+Values within one selector are alternatives. When both source and type are supplied, both conditions must match.
+
+Filters operate on individual events before batching.
+
+A filter can also be a synchronous predicate that you own:
+
+```ts
+filter: (event) => event.type === 'catalog.product.changed' && isRelevant(event)
+```
+
+The predicate must be deterministic and side-effect free. It receives a private copy of the event, so mutating it cannot affect other targets. A predicate that throws or returns a non-boolean fails that target with `FILTER_FAILED` and zero attempts; it is not a skip, and other targets are delivered as usual. Selector objects do not inspect application data; use a predicate when routing needs data.
+
+For Payload, prefer the model filter described in [Multi-target routing](#multi-target-routing).
+
+#### Explicit target selection
+
+When dispatching already constructed or persisted events directly:
+
+```ts
+await dispatcher.dispatch({
+  events,
+  targets: ['website'],
+})
+```
+
+Omitting `targets` selects all configured destinations.
+
+Explicit selection narrows recipients; it does not bypass their filters.
+
+Duplicate target selections are deduplicated.
+
+Unknown targets are rejected before network delivery. If any selected target is unknown, the whole selection is rejected with no deliveries, including to the valid targets in that selection.
+
+Empty event lists, empty target selections, and selections with no matching events produce explicit skipped outcomes. A target with no matching events receives no request.
+
+#### Dispatcher configuration
+
+| Option | Default | Accepted values |
+| --- | --- | --- |
+| `targets` | Required | Named target configuration |
+| `timeoutMs` | 15,000 | Integer from 1 to 60,000 |
+| `deadlineMs` | 5,000 | Integer from 1 to 300,000 |
+| `retries` | 2 | Integer from 0 to 10 |
+| `retryDelayMs` | 200 | Integer from 0 to 60,000 |
+| `maxEventItems` | 100 | Integer from 1 to 1,000 |
+| `maxBodyBytes` | 256 KiB | Integer from 1 to 16 MiB in bytes |
+| `allowInsecure` | `false` | Boolean |
+
+Configuration is validated synchronously.
+
+Target configuration and filters are captured when the dispatcher is created.
+
+At most four deliveries execute concurrently.
+
+The total dispatch deadline includes preparation, filtering, batching, queued work, retry delays, and HTTP delivery.
+
+A shorter remaining deadline can terminate an attempt before its configured attempt timeout expires.
+
+#### Batching
+
+Events are filtered per target and divided into chunks respecting both event-count and serialized-body limits.
+
+A single-event chunk uses:
+
+```text
+application/cloudevents+json
+```
+
+A multiple-event chunk uses:
+
+```text
+application/cloudevents-batch+json
+```
+
+An individual event that exceeds the body limit produces a failed result without a network attempt.
+
+Each target chunk receives an independent `wh_`-prefixed delivery identifier.
+
+Configure receiver limits to accommodate dispatcher chunk sizes.
+
+#### Retries
+
+`retries` counts additional attempts after the initial attempt.
+
+The dispatcher retries:
+
+- HTTP `408`.
+- HTTP `429`.
+- HTTP `5xx`.
+- Network failures.
+- Request timeouts.
+
+Other client errors and redirects are terminal.
+
+Redirects are not followed automatically.
+
+Backoff uses exponential full jitter. A valid `Retry-After` header can increase the delay.
+
+Both delta-seconds and HTTP-date forms are supported, subject to the retry delay cap and remaining dispatch deadline.
+
+Retries preserve:
+
+- CloudEvent identity.
+- Serialized request body.
+- Delivery identifier.
+
+Each attempt uses a fresh signature timestamp and signature.
+
+A network error or timeout is an ambiguous outcome: the remote receiver may already have acted.
+
+A subsequent successful attempt does not erase earlier ambiguous attempts from `attemptOutcomes`.
+
+#### Delivery outcomes
+
+| Status | Meaning |
+| --- | --- |
+| `accepted` | All attempted deliveries were accepted |
+| `partial` | Some attempted deliveries were accepted and others were not |
+| `rejected` | All attempted deliveries were rejected |
+| `failed` | Delivery failed without acceptance or an unresolved ambiguous outcome |
+| `unknown` | Delivery may have caused remote effects, but acceptance is unconfirmed |
+| `skipped` | No eligible delivery was attempted |
+
+Intentional no-delivery is not reported as transport success.
+
+Skipped results do not participate in attempted-delivery aggregation.
+
+When no delivery was accepted, an unresolved unknown outcome takes precedence over ordinary failure or rejection.
+
+When some deliveries were accepted, the aggregate status is `partial` even if another delivery is `unknown`. Per-target results still report `unknown`, so callers must inspect per-target results before treating an aggregate `partial` as fully resolved.
+
+Per-target results contain the target name, status, and attempt count, together with available delivery identifiers, event references, attempt outcomes, skip reasons, and error information.
+
+A target can have multiple results when its events are divided into multiple chunks.
+
+HTTP acceptance means a `2xx` response was received. It does not establish durable processing, completed cache regeneration, or absence of duplicate application effects.
+
+### Webhook receiver
+
+`createWebhookHandler()` authenticates an incoming request, validates its CloudEvents, and hands them to a [cache consumer](#generic-cache-consumer) or to an application callback.
+
+```ts
+import { createWebhookHandler } from '@klnap/cache-invalidation/webhooks'
+```
+
+#### Authentication modes
+
+Configure exactly one:
+
+| Mode | Options | Who authenticates | Payload |
+| --- | --- | --- | --- |
+| Native | `{ secret }` | The library (Standard Webhooks) | CloudEvents structured JSON or JSON batch |
+| Custom payload | `{ secret, decode }` | The library (Standard Webhooks) | Anything your [decoder](#decoders) reads |
+| Custom protocol | `{ adapter }` | Your [adapter](#adapters) | Anything your adapter reads |
+
+Invalid combinations are rejected at compile time and again at runtime: no authentication, `decode` without `secret`, `secret` with `adapter`, and `adapter` with `decode` all throw when the handler is created. There is no unauthenticated mode, no protocol auto-detection, and no fallback from one mode to another.
+
+Native mode is what the [webhook dispatcher](#webhook-dispatcher) and the Payload plugin produce, so a native producer and a native receiver need no extra configuration.
+
+#### Receiver configuration
+
+| Option | Default | Accepted values |
+| --- | --- | --- |
+| `secret` | — | Standard Webhooks signing secret (native and decoder modes) |
+| `decode` | Omitted | [Decoder](#decoders), with `secret` |
+| `adapter` | — | [Adapter](#adapters), instead of `secret` |
+| `consumer` | — | A [cache consumer](#generic-cache-consumer), instead of `onEvents` |
+| `onEvents` | — | Synchronous or asynchronous callback, instead of `consumer` |
+| `allowedSources` | Omitted | Absolute source URIs (callback sink only) |
+| `schemas` | Omitted | Standard Schema validators keyed by event type (callback sink only) |
+| `maxBodyBytes` | 256 KiB | Integer from 1 to 16 MiB in bytes |
+| `bodyTimeoutMs` | 15,000 | Integer from 1 to 60,000 |
+| `maxEvents` | 100 | Integer from 1 to 1,000 |
+| `maxNormalizedBytes` | `maxBodyBytes` | Integer from 1 to 16 MiB; limits decoder and adapter output |
+| `adapterTimeoutMs` | 15,000 | Integer from 1 to 60,000; limits how long a decoder or adapter is awaited |
+| `logger` | Omitted | Optional logger |
+
+Provide exactly one of `onEvents` and `consumer`.
+
+**Ownership.** With `onEvents`, the handler owns source policy and schemas (`allowedSources`, `schemas`). With a `consumer`, the consumer owns them, together with its operation limits, and the handler rejects `allowedSources` and `schemas`.
+
+**Limits.** `maxBodyBytes`, `bodyTimeoutMs` and `maxEvents` bound every request. `maxNormalizedBytes` and `adapterTimeoutMs` bound decoder and adapter output; a native request is bounded by its body size instead. A consumer applies its own `maxEvents` and `maxNormalizedBytes` to every batch it receives, native batches included, so the stricter of the handler's and the consumer's limits always wins. See [How size is measured](#how-size-is-measured).
+
+#### Processing order
+
+Every mode follows the same pipeline, and no application effect runs before the whole batch is validated:
+
+1. HTTP method (and, in native mode, content type).
+2. Bounded read of the raw body, within byte and time limits.
+3. Authentication: native verification, then the optional decoder, or the adapter.
+4. Decoder and adapter output only: result shape, plain-data copy, event count and normalized size.
+5. CloudEvents envelope validation.
+6. Source policy.
+7. De-duplication by `(source, id)`; conflicting duplicates reject the request.
+8. Local Standard Schema validation.
+9. The callback, or the consumer's planning and execution.
+
+Conflicting events with the same `(source, id)` reject the complete request. Binary `data` and a JSON object with the same indexes are different values: `Uint8Array([1])` never equals `{ "0": 1 }`.
+
+With no `schemas`, event data is `unknown`. A nonempty schema map validates matching event types and ignores unmapped types; any schema failure rejects the request before the callback runs. Empty or fully filtered batches do not invoke the callback.
+
+#### Typed application events
+
+```ts
+import * as v from 'valibot'
+import { createWebhookHandler } from '@klnap/cache-invalidation/webhooks'
+import { invalidateProduct } from './cache'
+
+export const webhook = createWebhookHandler({
+  secret: process.env.CACHE_INVALIDATION_SECRET!,
+  schemas: {
+    'catalog.product.updated': v.object({ id: v.string() }),
+  },
+  async onEvents(events) {
+    for (const event of events) {
+      await invalidateProduct(event.data!.id) // present: the schema rejects missing data
+    }
+  },
+})
+```
+
+The callback receives validated schema output. `invalidateProduct` is application-owned.
+
+If the callback throws after performing some effects, the handler returns a sanitized error response and cannot roll those effects back. A delivery retry may invoke the callback again.
+
+#### How size is measured
+
+`maxNormalizedBytes` (receiver) and `maxNormalizedBytes` (consumer) measure normalized events as the UTF-8 length of every key and string, 8 per number, 1 per boolean or `null`, and the byte length of binary `data`.
+
+Decoder and adapter output is measured while it is copied, so an oversized result is rejected before it is fully allocated. Native batches are plain parsed JSON: the receiver does not apply `maxNormalizedBytes` to them, and a consumer measures them against its own limit without copying them. Because a number counts 8 bytes but needs at least two bytes of JSON, a native batch measures at most four times its body size; a consumer whose limit exceeds that skips measuring.
+
+#### HTTP responses
+
+All receivers accept `POST` requests. Native mode requires a supported structured CloudEvents JSON media type; decoder and adapter modes accept whatever their application code supports.
+
+| Status | Meaning |
+| --- | --- |
+| `200` | Request processed without a reported failure |
+| `400` | Invalid event, schema, request or adapter rejection (`invalid-event`); Next.js planning failures also use this status |
+| `401` | Invalid authentication, signature timestamp, or adapter rejection (`unauthorized`) |
+| `403` | Event source not allowed, or adapter rejection (`forbidden`) |
+| `405` | Unsupported HTTP method |
+| `408` | Request body read timed out |
+| `413` | Body, event count, normalized size or operation budget exceeded |
+| `415` | Unsupported content type, or adapter rejection (`unsupported-media-type`) |
+| `500` | Callback, executor, adapter or decoder implementation error, or unexpected failure |
+| `503` | Decoder or adapter exceeded `adapterTimeoutMs` |
+
+Responses use JSON and include an `X-Cache-Request-Id` header. A callback sink returns `{ requestId, accepted, ignored }`. A consumer sink, including the Next.js handler, returns:
+
+```ts
+type ConsumerResponse = {
+  requestId: string
+  results: Array<{
+    layer: string
+    operation: string
+    status: 'success' | 'failed' | 'skipped'
+    error?: { code: string; message: string }
+  }>
+}
+```
+
+Unhandled events are reported as skipped results. Execution failures return per-operation results with HTTP `500`; effects that already ran are not rolled back.
+
+#### Logging
+
+Receivers and consumers accept an optional logger:
+
+```ts
+type Logger = {
+  debug?: (entry: Record<string, unknown>, message: string) => void
+  info?: (entry: Record<string, unknown>, message: string) => void
+  warn?: (entry: Record<string, unknown>, message: string) => void
+  error?: (entry: Record<string, unknown>, message: string) => void
+}
+```
+
+Library-owned code logs request and delivery identifiers, the HTTP status, and the error class name. It does not log exception messages, secrets, signatures or event bodies, and its HTTP responses carry fixed messages only. A logger callback that throws does not change the response.
+
+This covers what the library writes. It cannot constrain what your own adapters, decoders, executors, hooks or logger implementation record or forward.
+
+The Payload producer logs through Payload's own logger, recording the failing step, the error class and, when present, a short upper-case machine code such as `Error (ECONNREFUSED)`. It never records the exception message, because messages from Payload, database drivers and your hooks can echo document values, SQL parameters or connection strings. Dispatcher failures are logged by outcome status and error code. Messages written by this package itself, such as an unavailable previous public state, are kept.
+
+### Decoders
+
+Use a decoder when a producer signs with Standard Webhooks but sends its own JSON. The library verifies the signature and timestamp of the exact body first; the decoder then converts the payload to CloudEvents. It cannot change authentication, and it cannot replace the verified delivery identity.
+
+```ts
+import * as v from 'valibot'
+import type { WebhookDecoder } from '@klnap/cache-invalidation/webhooks'
+
+const message = v.object({
+  eventId: v.pipe(v.string(), v.minLength(1)),
+  occurredAt: v.pipe(v.string(), v.isoTimestamp()),
+  tenant: v.string(),
+  kind: v.picklist(['product.updated', 'product.deleted', 'ping']),
+  product: v.optional(v.object({ id: v.pipe(v.string(), v.minLength(1)) })),
+})
+
+export const decodeProductEvent: WebhookDecoder = ({ rawBody }) => {
+  // Validate at runtime; a type assertion after JSON.parse proves nothing.
+  let parsed: v.InferOutput<typeof message>
+  try {
+    parsed = v.parse(message, JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(rawBody)))
+  } catch {
+    return { ok: false, reason: 'invalid-event' }
+  }
+
+  // Source policy is application-owned: this endpoint serves one tenant.
+  if (parsed.tenant !== 'shop') return { ok: false, reason: 'forbidden' }
+
+  // Authentic, but there is nothing to invalidate.
+  if (parsed.kind === 'ping') return { ok: true, events: [] }
+
+  if (!parsed.product) return { ok: false, reason: 'invalid-event' }
+  return {
+    ok: true,
+    events: [
+      {
+        specversion: '1.0',
+        // The producer's event id: stable across retries and covered by the signature.
+        // The delivery id only correlates one HTTP delivery; it is not an event identity.
+        id: parsed.eventId,
+        source: `urn:example:${parsed.tenant}`,
+        type: 'shop.product.changed',
+        time: parsed.occurredAt,
+        subject: parsed.product.id,
+        data: {
+          id: parsed.product.id,
+          operation: parsed.kind === 'product.deleted' ? 'delete' : 'update',
+        },
+      },
+    ],
+  }
+}
+
+// createWebhookHandler({ secret, decode: decodeProductEvent, consumer })
+```
+
+Context: `method`, `url`, `headers`, `rawBody` (`Uint8Array`), `signal`, and `deliveryId`. Result: `{ ok: true, events }`, or `{ ok: false, reason }` with `reason` one of `forbidden`, `invalid-event`, `unsupported-media-type`. A decoder cannot return `unauthorized`, because the library already authenticated the delivery, and it cannot return a `deliveryId`.
+
+`events: []` is an authenticated delivery that needs no invalidation. Decoder output is untrusted data; see [Output validation](#output-validation).
+
+### Adapters
+
+Use an adapter when the request is not Standard Webhooks: the provider has its own signature scheme, headers or SDK. The adapter owns authentication and normalization.
+
+This is the contract, as a type listing rather than runnable code:
+
+```ts
+type WebhookAdapter = (context: {
+  readonly method: 'POST'
+  readonly url: string // as reported by the runtime; see below
+  readonly headers: Headers
+  readonly rawBody: Uint8Array // the exact bytes received
+  readonly signal: AbortSignal // aborted when adapterTimeoutMs elapses
+}) => WebhookAdapterResult | Promise<WebhookAdapterResult>
+
+type WebhookAdapterResult =
+  | { ok: true; events: readonly CloudEvent[]; deliveryId?: string }
+  | { ok: false; reason: 'unauthorized' | 'forbidden' | 'invalid-event' | 'unsupported-media-type' }
+```
+
+A working adapter must, in this order: verify the request's authenticity against `rawBody`; reject anything it cannot authenticate with `unauthorized`; only then read and validate the payload; and bind the event `source` to a verified identity or to configuration. [External CMS examples](#external-cms-examples) contains complete adapters for Contentful and Sanity.
+
+- `rawBody` is the original body as bytes. Check signatures against it, never against re-serialized JSON.
+- `url` is the URL the runtime reports. Behind a proxy or rewrite it can differ from the URL the sender signed; forwarding headers are neither trusted nor applied.
+- `events: []` is an authenticated delivery that needs no invalidation. Return it only after authentication succeeded.
+- `deliveryId` is for correlation. It never replaces `CloudEvent.id`.
+- Either function may be synchronous or asynchronous, so provider SDKs that verify and parse in one step fit directly.
+- An adapter cannot return an arbitrary `Response` and cannot bypass validation, limits or a consumer's budgets.
+
+#### Trust boundary
+
+An adapter is trusted application code. The library validates what an adapter returns, but it cannot prove that the adapter authenticated the request correctly, and a mistake there is outside the library's control. Prefer a decoder whenever Standard Webhooks already fits.
+
+Bind the event `source` to a verified identity or to configuration, never to an unsigned header. `allowedSources` is a policy check, not authentication. Use separate endpoints and credentials for independent trust boundaries.
+
+Standard Webhooks signs the delivery id, timestamp and body, not other headers. The native receiver therefore reads only structured JSON, where all event metadata is inside the signed body. CloudEvents binary mode puts metadata in `ce-*` headers; support it in an adapter only when that adapter's authentication covers those headers.
+
+#### Output validation
+
+Decoder and adapter results are checked at runtime even though TypeScript describes them. A malformed result (`true`, a `Response`, an unknown `reason`, extra properties, accessors, a non-array `events`) is an implementation error and answers `500`; it is never read as success. An exception thrown by application code answers `500` with a fixed message.
+
+Events are copied as plain data without running accessors, limited by `maxEvents` and `maxNormalizedBytes` (see [How size is measured](#how-size-is-measured)), and validated as CloudEvents. Cyclic structures, class instances such as `Date`, functions, symbols, non-finite numbers, sparse arrays and invalid binary data are rejected; an invalid individual event answers `400`.
+
+`adapterTimeoutMs` bounds how long the handler waits. On timeout it aborts `signal`, answers `503`, and never invokes the callback or consumer, even if the adapter resolves later. Cancellation is cooperative: JavaScript cannot interrupt synchronous code, and the library does not sandbox decoders or adapters.
+
+## Generic cache consumer
+
+`createCacheConsumer()` from `@klnap/cache-invalidation/consumers` maps events to your own cache operations. It needs no HTTP, Payload or Next.js.
+
+```ts
+import * as v from 'valibot'
+import { createCacheConsumer } from '@klnap/cache-invalidation/consumers'
+
+const consumer = createCacheConsumer({
+  schemas: {
+    'catalog.product.changed': v.object({ id: v.string() }),
+  },
+  rules: {
+    'catalog.product.changed': ({ data }) => [
+      { layer: 'redis', value: `product:${data.id}` },
+      { layer: 'redis', value: 'products' },
+    ],
+  },
+  execute: {
+    redis: async ({ value, signal }) => {
+      await invalidateRedisKey(String(value), { signal })
+    },
+  },
+})
+```
+
+`invalidateRedisKey` is application-owned; the package has no Redis dependency.
+
+- `schemas`: Standard Schema per event type. Data in rules is typed from them.
+- `rules`: exact event type to a synchronous function returning operations (`{ layer, value }`). Every rule type needs a schema, and a rule may only use layers declared in `execute`. This is checked at compile time and again at runtime.
+- `execute`: layer name to executor. Executors receive `event`, `data`, `value` and an `AbortSignal`.
+- Limits: `allowedSources`, `maxEvents` (100), `maxOperations` (1,000), `maxNormalizedBytes` (256 KiB), `executionTimeoutMs` (15,000), `logger`.
+
+Operations for one event run in order. If one fails, the rest of that event's operations are skipped and reported; other events still run. Effects that already ran are not rolled back, and custom operations are never de-duplicated, because they may not be interchangeable. A timed-out executor receives an aborted `signal`.
+
+### Direct consumption
+
+```ts
+const result = await consumer.consume(events, { signal })
+// result.status: 'ok' | 'failed'
+// result.results: per-operation { layer, operation, status, error? }
+```
+
+`consume()` takes already obtained CloudEvents, for example from a queue you operate. Events are validated like any other ingress: envelope, normalized size and event count, source policy, de-duplication, schemas and operation budgets all apply. An invalid batch rejects as a whole before any effect runs (`CacheSchemaError`, `CacheSourceError`, `CacheForbiddenError` or `CacheConfigurationError`).
+
+Direct consumption is a trusted application-code boundary. It does not authenticate anything. If events arrive from a broker, authenticating and authorizing that transport is your responsibility.
+
+### Over HTTP
+
+```ts
+import { createWebhookHandler } from '@klnap/cache-invalidation/webhooks'
+
+export const webhook = createWebhookHandler({ consumer, secret })
+// or: createWebhookHandler({ consumer, adapter: contentfulAdapter })
+```
+
+The handler authenticates and validates the request, then calls `consumer.consume()`. Schemas and source policy come from the consumer, so neither is validated twice. The handler's body, time and event-count limits apply to the request, its `maxNormalizedBytes` applies to decoder and adapter output, and the consumer's own `maxEvents` and `maxNormalizedBytes` apply to every batch, so the stricter limit wins. See [How size is measured](#how-size-is-measured).
 
 ## Next.js consumer
 
@@ -1434,7 +1949,7 @@ Configuration limits are validated when the handler is created.
 
 The handler is the Next.js consumer wired to the [webhook receiver](#webhook-receiver); it adds no execution logic of its own.
 
-### Direct consumption
+### Direct Next.js consumption
 
 ```ts
 import { createNextCacheConsumer } from '@klnap/cache-invalidation/consumers/next'
@@ -1464,418 +1979,24 @@ Invalidation does not synchronously regenerate every route, refresh open browser
 
 Those responsibilities belong to Next.js and the hosting environment.
 
-## Webhook dispatcher
+## External CMS examples
 
-```ts
-import { createWebhookDispatcher } from '@klnap/cache-invalidation/webhooks'
-```
+Both adapters below are complete and run in the repository's test suite against signatures produced by the providers' official SDKs ([Contentful](https://github.com/klnap/cache-invalidation/blob/main/tests/fixtures/providers/contentful.ts), [Sanity](https://github.com/klnap/cache-invalidation/blob/main/tests/fixtures/providers/sanity.ts) and [their tests](https://github.com/klnap/cache-invalidation/blob/main/tests/unit/webhooks/providers.test.ts)). Install the SDK you use in your application; this package depends on neither. `valibot` stands in for any Standard Schema library.
 
-### Named targets
+No hosted delivery from either provider has been used to verify them. Each section lists the assumptions about the provider's payloads that you should confirm against your own webhook before relying on them.
 
-```ts
-const dispatcher = createWebhookDispatcher({
-  targets: {
-    website: {
-      url: 'https://www.example.com/api/invalidate',
-      secret: process.env.WEBSITE_WEBHOOK_SECRET!,
-    },
-    catalog: {
-      url: 'https://catalog.example.com/api/invalidate',
-      secret: process.env.CATALOG_WEBHOOK_SECRET!,
-      filter: {
-        type: [
-          'payload.collection.products',
-          'payload.collection.categories',
-        ],
-      },
-    },
-  },
-})
-```
-
-Each target requires a destination URL and signing secret.
-
-Without a filter, a target receives every selected event.
-
-Filters match exact CloudEvents `source` and `type` attributes:
-
-```ts
-filter: {
-  source: 'https://cms.example.com',
-  type: [
-    'payload.collection.products',
-    'payload.collection.categories',
-  ],
-}
-```
-
-Values within one selector are alternatives. When both source and type are supplied, both conditions must match.
-
-Filters operate on individual events before batching.
-
-A filter can also be a synchronous predicate that you own:
-
-```ts
-filter: (event) => event.type === 'catalog.product.changed' && isRelevant(event)
-```
-
-The predicate must be deterministic and side-effect free. It receives a private copy of the event, so mutating it cannot affect other targets. A predicate that throws or returns a non-boolean fails that target with `FILTER_FAILED` and zero attempts; it is not a skip, and other targets are delivered as usual. Selector objects do not inspect application data; use a predicate when routing needs data.
-
-For Payload, prefer the model filter described in [Multi-target routing](#multi-target-routing).
-
-### Explicit target selection
-
-When dispatching already constructed or persisted events directly:
-
-```ts
-await dispatcher.dispatch({
-  events,
-  targets: ['website'],
-})
-```
-
-Omitting `targets` selects all configured destinations.
-
-Explicit selection narrows recipients; it does not bypass their filters.
-
-Duplicate target selections are deduplicated.
-
-Unknown targets are rejected before network delivery. If any selected target is unknown, the whole selection is rejected with no deliveries, including to the valid targets in that selection.
-
-Empty event lists, empty target selections, and selections with no matching events produce explicit skipped outcomes. A target with no matching events receives no request.
-
-### Configuration
-
-| Option | Default | Accepted values |
-| --- | --- | --- |
-| `targets` | Required | Named target configuration |
-| `timeoutMs` | 15,000 | Integer from 1 to 60,000 |
-| `deadlineMs` | 5,000 | Integer from 1 to 300,000 |
-| `retries` | 2 | Integer from 0 to 10 |
-| `retryDelayMs` | 200 | Integer from 0 to 60,000 |
-| `maxEventItems` | 100 | Integer from 1 to 1,000 |
-| `maxBodyBytes` | 256 KiB | Integer from 1 to 16 MiB in bytes |
-| `allowInsecure` | `false` | Boolean |
-
-Configuration is validated synchronously.
-
-Target configuration and filters are captured when the dispatcher is created.
-
-At most four deliveries execute concurrently.
-
-The total dispatch deadline includes preparation, filtering, batching, queued work, retry delays, and HTTP delivery.
-
-A shorter remaining deadline can terminate an attempt before its configured attempt timeout expires.
-
-### Batching
-
-Events are filtered per target and divided into chunks respecting both event-count and serialized-body limits.
-
-A single-event chunk uses:
-
-```text
-application/cloudevents+json
-```
-
-A multiple-event chunk uses:
-
-```text
-application/cloudevents-batch+json
-```
-
-An individual event that exceeds the body limit produces a failed result without a network attempt.
-
-Each target chunk receives an independent `wh_`-prefixed delivery identifier.
-
-Configure receiver limits to accommodate dispatcher chunk sizes.
-
-### Retries
-
-`retries` counts additional attempts after the initial attempt.
-
-The dispatcher retries:
-
-- HTTP `408`.
-- HTTP `429`.
-- HTTP `5xx`.
-- Network failures.
-- Request timeouts.
-
-Other client errors and redirects are terminal.
-
-Redirects are not followed automatically.
-
-Backoff uses exponential full jitter. A valid `Retry-After` header can increase the delay.
-
-Both delta-seconds and HTTP-date forms are supported, subject to the retry delay cap and remaining dispatch deadline.
-
-Retries preserve:
-
-- CloudEvent identity.
-- Serialized request body.
-- Delivery identifier.
-
-Each attempt uses a fresh signature timestamp and signature.
-
-A network error or timeout is an ambiguous outcome: the remote receiver may already have acted.
-
-A subsequent successful attempt does not erase earlier ambiguous attempts from `attemptOutcomes`.
-
-### Delivery outcomes
-
-| Status | Meaning |
-| --- | --- |
-| `accepted` | All attempted deliveries were accepted |
-| `partial` | Some attempted deliveries were accepted and others were not |
-| `rejected` | All attempted deliveries were rejected |
-| `failed` | Delivery failed without acceptance or an unresolved ambiguous outcome |
-| `unknown` | Delivery may have caused remote effects, but acceptance is unconfirmed |
-| `skipped` | No eligible delivery was attempted |
-
-Intentional no-delivery is not reported as transport success.
-
-Skipped results do not participate in attempted-delivery aggregation.
-
-When no delivery was accepted, an unresolved unknown outcome takes precedence over ordinary failure or rejection.
-
-When some deliveries were accepted, the aggregate status is `partial` even if another delivery is `unknown`. Per-target results still report `unknown`, so callers must inspect per-target results before treating an aggregate `partial` as fully resolved.
-
-Per-target results contain the target name, status, and attempt count, together with available delivery identifiers, event references, attempt outcomes, skip reasons, and error information.
-
-A target can have multiple results when its events are divided into multiple chunks.
-
-HTTP acceptance means a `2xx` response was received. It does not establish durable processing, completed cache regeneration, or absence of duplicate application effects.
-
-## Webhook receiver
-
-`createWebhookHandler()` from `@klnap/cache-invalidation/webhooks` authenticates an incoming request, validates its CloudEvents, and hands them to an application callback or to a [cache consumer](#generic-cache-consumer). The [framework-independent integration](#framework-independent-integration) example shows a minimal receiver; this section documents its options and behavior.
-
-### Authentication modes
-
-Configure exactly one:
-
-| Mode | Options | Who authenticates | Payload |
-| --- | --- | --- | --- |
-| Native | `{ secret }` | The library (Standard Webhooks) | CloudEvents structured JSON or JSON batch |
-| Custom payload | `{ secret, decode }` | The library (Standard Webhooks) | Anything your decoder reads |
-| Custom protocol | `{ adapter }` | Your adapter | Anything your adapter reads |
-
-Invalid combinations are rejected at compile time and again at runtime: no authentication, `decode` without `secret`, `secret` with `adapter`, and `adapter` with `decode` all throw when the handler is created. There is no unauthenticated mode, no protocol auto-detection, and no fallback from one mode to another.
-
-Native mode is what the [webhook dispatcher](#webhook-dispatcher) and the Payload plugin produce, so a native producer and a native receiver need no extra configuration. See [Custom webhook protocols](#custom-webhook-protocols) for the other two modes.
-
-### Configuration
-
-| Option | Default | Accepted values |
-| --- | --- | --- |
-| `secret` | — | Standard Webhooks signing secret (native and decoder modes) |
-| `decode` | Omitted | [Decoder](#decoders), with `secret` |
-| `adapter` | — | [Adapter](#adapters), instead of `secret` |
-| `onEvents` | — | Synchronous or asynchronous callback |
-| `consumer` | — | A [cache consumer](#generic-cache-consumer), instead of `onEvents` |
-| `allowedSources` | Omitted | Absolute source URIs (callback sink only) |
-| `schemas` | Omitted | Standard Schema validators keyed by event type (callback sink only) |
-| `maxBodyBytes` | 256 KiB | Integer from 1 to 16 MiB in bytes |
-| `bodyTimeoutMs` | 15,000 | Integer from 1 to 60,000 |
-| `maxEvents` | 100 | Integer from 1 to 1,000 |
-| `maxNormalizedBytes` | `maxBodyBytes` | Integer from 1 to 16 MiB; applies to decoder and adapter output |
-| `adapterTimeoutMs` | 15,000 | Integer from 1 to 60,000; applies to decoders and adapters |
-| `logger` | Omitted | Optional logger |
-
-Provide exactly one of `onEvents` and `consumer`. A consumer owns its source policy, schemas and operation limits, so `allowedSources` and `schemas` are rejected on the handler when a consumer is used.
-
-### Processing order
-
-Every mode follows the same pipeline, and nothing runs an application effect before the whole batch is validated:
-
-1. HTTP method (and, in native mode, content type).
-2. Bounded read of the raw body, within byte and time limits.
-3. Authentication: native verification, then optional decoder, or the adapter.
-4. Output validation for decoders and adapters: result shape, plain-data copy, event count and normalized size.
-5. CloudEvents envelope validation.
-6. Source policy.
-7. De-duplication by `(source, id)`; conflicting duplicates reject the request.
-8. Local Standard Schema validation.
-9. The callback, or the consumer's planning and execution.
-
-Conflicting duplicate events with the same `(source, id)` reject the complete request. Binary `data` and a JSON object with the same indexes are different values: `Uint8Array([1])` never equals `{ "0": 1 }`.
-
-When `schemas` is omitted or empty, event data remains `unknown`. A nonempty schema map validates matching event types and ignores unmapped types. Any schema failure rejects the request before the callback executes. Empty or fully filtered batches do not invoke the callback.
-
-### Typed application events
-
-```ts
-import * as v from 'valibot'
-import { createWebhookHandler } from '@klnap/cache-invalidation/webhooks'
-import { invalidateProduct } from './cache'
-
-export const webhook = createWebhookHandler({
-  secret: process.env.CACHE_INVALIDATION_SECRET!,
-  schemas: {
-    'catalog.product.updated': v.object({ id: v.string() }),
-  },
-  async onEvents(events) {
-    for (const event of events) {
-      await invalidateProduct(event.data!.id) // present: the schema above rejects missing data
-    }
-  },
-})
-```
-
-The callback receives validated schema output. `invalidateProduct` is application-owned.
-
-If the callback throws after performing some effects, the handler returns a sanitized error response. It cannot roll back those effects. A subsequent delivery retry may invoke the callback again.
-
-### HTTP responses
-
-All receivers accept `POST` requests. Native mode requires a supported structured CloudEvents JSON media type; decoder and adapter modes accept whatever their application code supports.
-
-| Status | Meaning |
-| --- | --- |
-| `200` | Request processed without a reported failure |
-| `400` | Invalid event, schema, request or adapter rejection (`invalid-event`); Next.js planning failures also use this status |
-| `401` | Invalid authentication, signature timestamp, or adapter rejection (`unauthorized`) |
-| `403` | Event source not allowed, or adapter rejection (`forbidden`) |
-| `405` | Unsupported HTTP method |
-| `408` | Request body read timed out |
-| `413` | Body, event count, normalized size or operation budget exceeded |
-| `415` | Unsupported content type, or adapter rejection (`unsupported-media-type`) |
-| `500` | Callback, executor, adapter implementation or unexpected failure |
-| `503` | Adapter or decoder exceeded `adapterTimeoutMs` |
-
-Responses use JSON and include an `X-Cache-Request-Id` header. A callback sink returns `{ requestId, accepted, ignored }`. A consumer sink, including the Next.js handler, returns:
-
-```ts
-{
-  requestId: string
-  results: Array<{
-    layer: string
-    operation: string
-    status: 'success' | 'failed' | 'skipped'
-    error?: { code: string; message: string }
-  }>
-}
-```
-
-Unhandled events are reported as skipped results. Execution failures return per-operation results with HTTP `500`; effects that already ran are not rolled back.
-
-Responses and logs never include secrets, signatures, request bodies or exception messages from adapters, decoders or executors.
-
-### Logging
-
-Receivers accept an optional logger:
-
-```ts
-type Logger = {
-  debug?: (entry: Record<string, unknown>, message: string) => void
-  info?: (entry: Record<string, unknown>, message: string) => void
-  warn?: (entry: Record<string, unknown>, message: string) => void
-  error?: (entry: Record<string, unknown>, message: string) => void
-}
-```
-
-Diagnostics include request and delivery metadata, status, and the error class name. Exception messages, secrets, signatures and event bodies are never logged. Logger callback failures do not replace the receiver's response.
-
-The Payload producer logs through Payload's own logger. It records the failing step, the error class and, when present, a short upper-case machine code (for example `Error (ECONNREFUSED)`), never the exception message: messages from Payload, database drivers and your hooks can echo document values, SQL parameters or connection strings. Dispatcher failures are logged by outcome status and error code only. Messages written by this package itself (for example that a previous public state was unavailable) are kept.
-
-## Custom webhook protocols
-
-Use these when a producer is not a native `@klnap` dispatcher. The library supplies authenticated plumbing and validation; mapping the provider's payload to your own event types stays in your version-controlled code.
-
-| Authentication | Format | Use |
-| --- | --- | --- |
-| Standard Webhooks | CloudEvents | Native `{ secret }` |
-| Standard Webhooks | Custom JSON | `{ secret, decode }` |
-| Custom | CloudEvents | `{ adapter }` |
-| Custom | Custom | `{ adapter }` |
-
-### Decoders
-
-A decoder runs only after the library has verified the Standard Webhooks signature and timestamp. It converts the payload and cannot change authentication or the verified delivery identity.
-
-```ts
-import type { WebhookDecoder } from '@klnap/cache-invalidation/webhooks'
-
-type SupabaseEvent = { id: string; type: string; timestamp: string; payload: { project_ref: string } }
-
-export const decodeSupabaseEvent: WebhookDecoder = ({ rawBody, deliveryId }) => {
-  const event = JSON.parse(new TextDecoder().decode(rawBody)) as SupabaseEvent
-  if (event.payload.project_ref !== process.env.SUPABASE_PROJECT_REF) {
-    return { ok: false, reason: 'forbidden' }
-  }
-  return {
-    ok: true,
-    events: [
-      {
-        specversion: '1.0',
-        id: event.id,
-        source: 'urn:supabase:production',
-        type: `supabase.${event.type}`,
-        time: event.timestamp,
-        data: event.payload,
-      },
-    ],
-  }
-}
-```
-
-Context: `method`, `url`, `headers`, `rawBody` (`Uint8Array`), `signal`, and `deliveryId`. Results: `{ ok: true, events }` or `{ ok: false, reason }` with `reason` one of `forbidden`, `invalid-event`, `unsupported-media-type`. A decoder cannot return `unauthorized` (the library already authenticated the delivery) or a `deliveryId`.
-
-### Adapters
-
-An adapter owns authentication and normalization for a request the library cannot verify itself.
-
-```ts
-import type { WebhookAdapter } from '@klnap/cache-invalidation/webhooks'
-
-export const adapter: WebhookAdapter = async ({ method, url, headers, rawBody, signal }) => {
-  // Verify against rawBody, the exact bytes received. Never re-serialize parsed JSON.
-  // Return { ok: false, reason } for anything that is not authentic.
-  return { ok: true, events: [], deliveryId: headers.get('x-delivery-id') ?? undefined }
-}
-```
-
-Result: `{ ok: true, events, deliveryId? }` or `{ ok: false, reason }` with `reason` one of `unauthorized`, `forbidden`, `invalid-event`, `unsupported-media-type`.
-
-- `rawBody` is the original body as bytes. Signatures must be checked against it.
-- `url` is the URL the runtime reports. Behind a proxy or rewrite it can differ from the URL the sender signed; forwarding headers are not trusted or applied.
-- `events: []` is an authenticated delivery that needs no invalidation. It is not an authentication bypass.
-- `deliveryId` is for correlation only. It never replaces `CloudEvent.id`.
-- Either function may be synchronous or asynchronous, so official provider SDKs that verify and parse in one step fit directly.
-- Adapters cannot return an arbitrary `Response` and cannot bypass validation, limits or consumer budgets.
-
-Results are validated at runtime even though TypeScript describes them. A malformed result (`true`, a `Response`, an unknown `reason`, extra properties, getters, a non-array `events`) is treated as an implementation error and answers `500`; it is never read as success.
-
-Adapter and decoder output is untrusted data. Events are copied as plain data without running accessors, then limited by `maxEvents` and `maxNormalizedBytes` and validated as CloudEvents. Cyclic structures, class instances such as `Date`, functions, symbols, non-finite numbers, sparse arrays and invalid binary data are rejected.
-
-`maxNormalizedBytes` measures the normalized events as: UTF-8 length of every key and string, 8 per number, 1 per boolean or `null`, and the byte length of binary `data`. It is checked while copying, so an oversized result is rejected before it is fully allocated. It does not apply to native requests, which are bounded by `maxBodyBytes`.
-
-`adapterTimeoutMs` bounds how long the handler waits. On timeout it aborts `signal`, answers `503`, and never invokes the callback or consumer, even if the adapter resolves later. Cancellation is cooperative: JavaScript cannot interrupt synchronous adapter code, and the library does not sandbox it.
-
-### Trust boundary
-
-A custom adapter is trusted application code. The library validates what an adapter returns but cannot prove it authenticated correctly. `decode` is therefore preferred whenever Standard Webhooks already fits; `adapter` is an explicit decision to own authentication.
-
-Bind the event `source` to a verified identity (a checked space, project or tenant), never to an unauthenticated header. `allowedSources` is a policy check, not authentication. Use separate endpoints and credentials for independent trust boundaries.
-
-Standard Webhooks signs the delivery identifier, timestamp and body, not other headers. The native receiver therefore reads only structured JSON, where all event metadata is inside the signed body. CloudEvents binary mode puts metadata in `ce-*` headers; support it in an adapter only when that adapter's authentication covers those headers.
-
-### External CMS examples
-
-Both examples below are complete adapters that run in this repository's tests against signatures produced by the providers' official SDKs ([`tests/fixtures/providers`](tests/fixtures/providers) and [`tests/unit/webhooks/providers.test.ts`](tests/unit/webhooks/providers.test.ts)). The SDKs are development dependencies of this repository only; install the one you need in your application. `valibot` stands in for any Standard Schema library.
-
-What the tests establish about the SDKs (`@contentful/node-apps-toolkit` 4.1.0, `@sanity/webhook` 4.0.4):
+What the SDKs actually do (`@contentful/node-apps-toolkit` 4.1.0, `@sanity/webhook` 4.0.4), which is why the adapters add checks:
 
 | Behavior | Contentful | Sanity |
 | --- | --- | --- |
-| Signed input | Method, path **including the query string**, body and the headers named in `x-contentful-signed-headers` | `${timestamp}.${body}`; nothing else |
-| Freshness | Rejects signatures older than the TTL (throws) but accepts timestamps in the future | None: any old signature stays valid |
+| Signed input | Method, path **including the query string**, body, and the headers named in `x-contentful-signed-headers` | `${timestamp}.${body}` and nothing else |
+| Freshness | Rejects signatures older than the TTL (it throws) but accepts timestamps in the future | None: an old signature stays valid |
 | Timestamp unit | Milliseconds | Milliseconds |
-| Body | Verified as a string; verify the original bytes, not re-serialized JSON | Same |
+| Body | A string; verify the original bytes, not re-serialized JSON | Same |
 
-An adapter therefore has to add what the SDK does not: a future-timestamp check for Contentful, a two-sided freshness check for Sanity, and a requirement that the headers it reads are actually signed.
+Headers that the signature does not cover can be set by anyone, so the adapters take neither identity nor source from them.
 
-#### Contentful
+### Contentful
 
 ```ts
 import { verifyRequest } from '@contentful/node-apps-toolkit'
@@ -1916,10 +2037,12 @@ export const contentfulAdapter: WebhookAdapter = ({ method, url, headers, rawBod
   }
 
   // Only headers named in x-contentful-signed-headers are covered by the signature.
-  const signed = (headers.get('x-contentful-signed-headers') ?? '')
-    .split(',')
-    .map((name) => name.trim().toLowerCase())
-  if (!signed.includes('x-contentful-topic')) return { ok: false, reason: 'unauthorized' }
+  const signed = new Set(
+    (headers.get('x-contentful-signed-headers') ?? '')
+      .split(',')
+      .map((name) => name.trim().toLowerCase()),
+  )
+  if (!signed.has('x-contentful-topic')) return { ok: false, reason: 'unauthorized' }
 
   const target = new URL(url)
   try {
@@ -1950,48 +2073,70 @@ export const contentfulAdapter: WebhookAdapter = ({ method, url, headers, rawBod
   if (sys.space.sys.id !== 'my-space' || sys.environment.sys.id !== 'master') {
     return { ok: false, reason: 'forbidden' }
   }
+
+  // Identity: a provider idempotency key, but only when the signature covers it; otherwise
+  // derived from the signed body. An unsigned header is never used.
+  const signedKey = signed.has('x-contentful-idempotency-key')
+    ? headers.get('x-contentful-idempotency-key')
+    : null
   const marker = sys.revision ?? sys.version ?? sys.updatedAt ?? sys.deletedAt
-  if (marker === undefined) return { ok: false, reason: 'invalid-event' }
+  if (!signedKey && marker === undefined) return { ok: false, reason: 'invalid-event' }
 
   return {
     ok: true,
     events: [
       {
         specversion: '1.0',
-        id: `${operation}:${sys.id}:${marker}`, // from the signed body
+        id: signedKey ?? `${operation}:${sys.id}:${marker}`,
         source: 'urn:contentful:my-space:master', // fixed by configuration
         type: 'contentful.entry.changed',
         subject: sys.id,
-        data: { id: sys.id, operation, ...(sys.contentType ? { contentType: sys.contentType.sys.id } : {}) },
+        data: {
+          id: sys.id,
+          operation,
+          ...(sys.contentType ? { contentType: sys.contentType.sys.id } : {}),
+        },
       },
     ],
   }
 }
 ```
 
-Event identity comes from the signed body, so a redelivery has the same `(source, id)` and a new revision a new one. Do not use an idempotency header unless it appears in `x-contentful-signed-headers`.
+Wire it with a cache whose rules are keyed by `contentful.entry.changed`:
 
-Assumptions the tests cannot prove without a hosted delivery: that publish, unpublish and delete payloads carry `sys.id`, `sys.space` and `sys.environment`, and that a deletion tombstone carries `deletedAt` or a revision. The adapter never assumes a previous slug or the full document exists; a rule that needs one must read it from your own data. Confirm the payload shapes with a real delivery before relying on them.
+```ts
+export const POST = createCacheInvalidationHandler({
+  cache,
+  adapter: contentfulAdapter,
+  allowedSources: ['urn:contentful:my-space:master'],
+})
+```
 
-#### Sanity
+**Identity.** A derived id `operation:entry:revision` is the same on redelivery and differs between distinct operations on one entry, because each publish or unpublish advances the revision (the tests cover publish, unpublish, publish, unpublish at revisions 4 to 7). That is a property of the provider's revisions, not a universal guarantee: two deliveries carrying the same operation, entry and revision are indistinguishable, and so are coalesced when they arrive in one request. De-duplication across requests is your application's job.
 
-Configure the webhook projection so the signed body contains what the adapter needs:
+**Assumptions to confirm against your webhook.** That publish, unpublish and delete payloads carry `sys.id`, `sys.space` and `sys.environment`; that a deletion carries a revision, version or `deletedAt`; and whether `x-contentful-idempotency-key` is sent and listed in `x-contentful-signed-headers` (it is used only if it is). A deletion or unpublish never carries a previous slug in this adapter's event; a rule that needs one must read it from your own data. The adapter does not invent previous snapshots.
+
+### Sanity
+
+Configure the webhook to deliver raw snapshots, with no domain normalization in the hosted configuration:
 
 ```groq
-{ "_id": _id, "_type": _type, "_rev": _rev, "operation": delta::operation() }
+{ "before": before(), "after": after() }
 ```
+
+Narrow the documents with a projection if they are large: the whole body counts toward `maxBodyBytes`. Exclude drafts in the webhook filter; the adapter also ignores any `drafts.` document.
 
 ```ts
 import { decodeSignatureHeader, isValidSignature, SIGNATURE_HEADER_NAME } from '@sanity/webhook'
 import * as v from 'valibot'
 import type { WebhookAdapter } from '@klnap/cache-invalidation/webhooks'
 
-const payload = v.object({
+const snapshot = v.looseObject({
   _id: v.pipe(v.string(), v.minLength(1)),
   _type: v.pipe(v.string(), v.minLength(1)),
   _rev: v.pipe(v.string(), v.minLength(1)),
-  operation: v.picklist(['create', 'update', 'delete']),
 })
+const payload = v.object({ before: v.nullable(snapshot), after: v.nullable(snapshot) })
 
 export const sanityAdapter: WebhookAdapter = async ({ headers, rawBody }) => {
   const header = headers.get(SIGNATURE_HEADER_NAME)
@@ -2010,102 +2155,70 @@ export const sanityAdapter: WebhookAdapter = async ({ headers, rawBody }) => {
     return { ok: false, reason: 'unauthorized' }
   }
 
-  let doc: v.InferOutput<typeof payload>
+  let parsed: v.InferOutput<typeof payload>
   try {
-    doc = v.parse(payload, JSON.parse(body))
+    parsed = v.parse(payload, JSON.parse(body))
   } catch {
     return { ok: false, reason: 'invalid-event' }
   }
+  const { before, after } = parsed
+  const current = after ?? before
+  if (!current) return { ok: false, reason: 'invalid-event' }
+  if (before && after && (before._id !== after._id || before._type !== after._type)) {
+    return { ok: false, reason: 'invalid-event' }
+  }
+  if (current._id.startsWith('drafts.')) return { ok: true, events: [] } // not public content
 
+  // Create, update and delete come from the snapshots themselves.
+  const operation = !before ? 'create' : !after ? 'delete' : 'update'
   return {
     ok: true,
     events: [
       {
         specversion: '1.0',
-        id: `${doc._id}:${doc._rev}`, // from the signed body
-        source: 'urn:sanity:my-project:production', // fixed by configuration
-        type: 'sanity.document.changed',
-        subject: doc._id,
-        data: { id: doc._id, type: doc._type, operation: doc.operation },
+        // The operation is part of the identity: a deletion carries the revision that the
+        // previous update produced, so the revision alone would collide with that update.
+        id: `${operation}:${current._id}:${current._rev}`,
+        source: 'urn:sanity:my-project:production', // bound by configuration
+        type: `sanity.document.${current._type}`,
+        subject: current._id,
+        data: { operation, before, after }, // Resource Change V1
       },
     ],
   }
 }
 ```
 
-Sanity's `sanity-project-id`, `idempotency-key` and similar headers are not part of the signature, so the adapter ignores them. The project and dataset are bound to the endpoint and its secret: use one endpoint per project and dataset, and set `allowedSources` on the consumer as a second check.
-
-Assumption to confirm with a hosted delivery: that `delta::operation()` and `_rev` are populated for deletions in your webhook configuration. If you need before and after snapshots, add `"before": before(), "after": after()` to the projection and map them to [Resource Change V1](#resource-change-v1) yourself; the library never invents a previous state.
-
-#### Rules and wiring
+The event data is a [Resource Change V1](#resource-change-v1) object, so a Next.js rule can map it as described in [Resource Change V1 expansion](#resource-change-v1-expansion):
 
 ```ts
+export const cache = defineCache({
+  schemas: { 'sanity.document.article': resourceChangeV1DataSchema },
+  tags: { articles: 'articles', article: 'article:[id]' },
+  rules: ({ tags, on }) => ({
+    'sanity.document.article': on('sanity.document.article', ({ data }) => ({
+      tags: [
+        tags.articles,
+        ...[data.before, data.after].flatMap((doc) =>
+          typeof doc?._id === 'string' ? [tags.article({ id: doc._id })] : [],
+        ),
+      ],
+    })),
+  }),
+})
+
 export const POST = createCacheInvalidationHandler({
-  cache, // rules keyed by 'contentful.entry.changed' and 'sanity.document.changed'
-  adapter: contentfulAdapter,
-  allowedSources: ['urn:contentful:my-space:master'],
+  cache,
+  adapter: sanityAdapter,
+  allowedSources: ['urn:sanity:my-project:production'],
 })
 ```
 
-The package ships no provider adapters and no provider dependencies. Different providers do not have to share event types; map equivalent semantics to one type only when they really are equivalent.
+Verified by the tests: official signature verification, freshness in both directions, identity stable across retries, no collision between an update and a later deletion, rejection of a missing, empty or non-string `_rev`, of both snapshots being `null`, and of snapshots that disagree on id or type.
 
-## Generic cache consumer
+**Source binding.** `sanity-project-id` and `idempotency-key` are not covered by the signature, so the adapter ignores them. The project and dataset are bound to the endpoint and its secret: use one endpoint per project and dataset, and set `allowedSources` on the consumer as a second check.
 
-`createCacheConsumer()` from `@klnap/cache-invalidation/consumers` maps events to your own cache operations. It needs no HTTP, Payload or Next.js.
-
-```ts
-import * as v from 'valibot'
-import { createCacheConsumer } from '@klnap/cache-invalidation/consumers'
-
-const consumer = createCacheConsumer({
-  schemas: {
-    'catalog.product.changed': v.object({ id: v.string() }),
-  },
-  rules: {
-    'catalog.product.changed': ({ data }) => [
-      { layer: 'redis', value: `product:${data.id}` },
-      { layer: 'redis', value: 'products' },
-    ],
-  },
-  execute: {
-    redis: async ({ value, signal }) => {
-      await invalidateRedisKey(String(value), { signal })
-    },
-  },
-})
-```
-
-`invalidateRedisKey` is application-owned; the package has no Redis dependency.
-
-- `schemas`: Standard Schema per event type. Data in rules is typed from them.
-- `rules`: exact event type to a synchronous function returning operations (`{ layer, value }`). Every rule type needs a schema, and a rule may only use layers declared in `execute`. This is checked at compile time and again at runtime.
-- `execute`: layer name to executor. Executors receive `event`, `data`, `value` and an `AbortSignal`.
-- Limits: `allowedSources`, `maxEvents` (100), `maxOperations` (1,000), `maxNormalizedBytes` (256 KiB), `executionTimeoutMs` (15,000), `logger`.
-
-Operations for one event run in order. If one fails, the rest of that event's operations are skipped and reported; other events still run. Effects that already ran are not rolled back, and custom operations are never de-duplicated, because they may not be interchangeable. A timed-out executor receives an aborted `signal`.
-
-### Direct consumption
-
-```ts
-const result = await consumer.consume(events, { signal })
-// result.status: 'ok' | 'failed'
-// result.results: per-operation { layer, operation, status, error? }
-```
-
-`consume()` takes already obtained CloudEvents, for example from a queue you operate. Events are copied and validated like any other ingress, and the source policy, de-duplication, schema validation and budgets apply. An invalid batch rejects as a whole before any effect runs (`CacheSchemaError`, `CacheSourceError`, `CacheForbiddenError` or `CacheConfigurationError`).
-
-Direct consumption is a trusted application-code boundary. It does not authenticate anything. If events arrive from a broker, authenticating and authorizing that transport is your responsibility.
-
-### Over HTTP
-
-```ts
-import { createWebhookHandler } from '@klnap/cache-invalidation/webhooks'
-
-export const webhook = createWebhookHandler({ consumer, secret })
-// or: createWebhookHandler({ consumer, adapter: contentfulAdapter })
-```
-
-The handler authenticates and validates the request, then calls `consumer.consume()`. Schemas and source policy come from the consumer, so neither is validated twice. Both limits apply: a delivery must satisfy the handler's `maxEvents` and `maxNormalizedBytes` and the consumer's own.
+**Assumptions to confirm against your webhook.** That `before()` and `after()` return documents carrying `_id`, `_type` and `_rev` for creates, updates and deletes in your configuration, and that the trigger filter delivers the operations you expect. The adapter never invents a previous state: for a create, `before` is `null`.
 
 ## Event protocol
 
@@ -2231,76 +2344,45 @@ The signing key is not transmitted.
 
 The receiver verifies the original body before parsing JSON.
 
-## Security and trust
+## Security and reliability
 
-Use independently generated Standard Webhooks signing secrets for separately trusted destinations.
+Report vulnerabilities through the [security policy](SECURITY.md). Security defects in this documentation's examples are in scope for that policy.
 
-Secrets must use the `whsec_` prefix followed by a valid, nonempty Base64-encoded key accepted by the Standard Webhooks implementation.
+### Authentication and secrets
 
-Generate a 32-byte random key for new integrations.
+- Use independently generated Standard Webhooks secrets for separately trusted destinations. A secret is `whsec_` followed by a nonempty Base64 key; generate 32 random bytes for new integrations.
+- Keep secrets out of browser bundles, event bodies, URLs, logs and public repositories.
+- HTTPS is required for non-loopback destinations unless `allowInsecure: true` is set. The loopback exceptions are `localhost`, `127.0.0.1` and `[::1]`. Destination URLs with credentials are rejected. Do not use `allowInsecure` for public endpoints. Signing does not encrypt event content.
+- Standard Webhooks verification applies a five-minute timestamp tolerance in either direction, without an override. That limits old replays but does not prevent replay inside the window.
+- Standard Webhooks signs the delivery id, timestamp and body, not other headers. The native receiver therefore reads only structured JSON, where all event metadata is inside the signed body.
+- Authentication is the library's responsibility in native and decoder modes. An adapter is application code the library cannot verify; see the [trust boundary](#trust-boundary). Its output is validated as untrusted data and bounded by `maxEvents`, `maxNormalizedBytes` and `adapterTimeoutMs`.
+- There is no fallback between authentication modes: a failed verification never reaches another mechanism.
 
-Keep secrets out of:
+### Sources, identity and routing
 
-- Browser bundles.
-- Event bodies.
-- URLs.
-- Logs.
-- Public repository files.
+- `allowedSources` restricts the event `source` after authentication. It does not authenticate the source or tell holders of the same secret apart: anyone with the secret can sign an event claiming an allowed source. Use a separate secret, and where appropriate a separate endpoint, for each independently trusted producer.
+- Event identity is `(source, id)`. The package de-duplicates within one request or batch and rejects conflicting duplicates; it does not persist anything, so it is not replay protection.
+- Routing is not authorization. A model filter or predicate chooses recipients; it does not hide fields from them. Recipients that must not see each other's data need separate events or an application-owned projection.
+- Review public Payload access policies, outgoing event fields, schemas and application-owned effects against your trust boundaries. Automatic model selection (`collections: true`) skips authentication and system collections but cannot judge your custom data.
 
-HTTPS is required for non-loopback HTTP destinations unless `allowInsecure: true` is explicitly configured.
+### Limits and logging
 
-The built-in loopback exceptions are `localhost`, `127.0.0.1`, and `[::1]`.
+Request bodies, read time, event counts, normalized size, operations, executor time and adapter time are bounded; see the option tables. Library-owned code never logs exception messages, secrets, signatures or event bodies, and its HTTP responses carry fixed messages; see [Logging](#logging). What your own adapters, decoders, executors, hooks and logger implementation record is outside that guarantee.
 
-Destination URLs containing username or password components are rejected.
+### Reliability boundaries
 
-Do not use `allowInsecure` for public production endpoints. Request signing does not encrypt event content or metadata.
-
-The Standard Webhooks implementation used in the verified release environment applies a five-minute timestamp tolerance in either direction. The package does not expose a tolerance override.
-
-Timestamp verification limits old replay attempts but does not prevent replay within the accepted window.
-
-The package performs request-local duplicate detection, not persistent replay protection.
-
-`allowedSources` restricts event source values after signature verification. It does not independently authenticate the source URI or distinguish different holders of the same signing secret.
-
-Anyone with the signing secret can create a signed event claiming an allowed source. Use a separate secret, and when appropriate a separate endpoint, for each independently trusted producer.
-
-Three authentication responsibilities exist. Native and decoder modes are authenticated by the library. An adapter is application code that the library cannot verify; see the [trust boundary](#trust-boundary). Adapter and decoder output is validated as untrusted data and bounded by `maxEvents`, `maxNormalizedBytes` and `adapterTimeoutMs`.
-
-Standard Webhooks signs the delivery id, timestamp and body, not other headers. The native receiver reads only structured JSON, where event metadata is inside the signed body.
-
-Routing is not authorization. A model filter or predicate chooses recipients; it does not hide fields from them. Recipients that must not see each other's data need separate events or an application-owned projection.
-
-Review public Payload access policies, outgoing event fields, custom schema validation, and application-owned effects according to your deployment's trust boundaries.
-
-Report vulnerabilities through the [security policy](SECURITY.md).
-
-## Reliability boundaries
-
-The package provides bounded, observable, best-effort event delivery.
-
-It does not guarantee:
+The package provides bounded, observable, best-effort event delivery. It does not guarantee:
 
 - Durable or exactly-once delivery.
 - Persistent idempotency or replay prevention.
 - Global event ordering.
 - Automatic detection of database transaction commits.
-- Atomic execution across systems.
+- Atomic execution across systems, or rollback of effects after a later operation fails.
 - Complete reverse-relationship discovery.
 - Successful regeneration of every invalidated cache entry.
-- Rollback of effects after a later operation fails.
-- Cross-instance cache coordination.
-- External CDN or browser cache invalidation.
+- Cross-instance cache coordination, or external CDN and browser cache invalidation.
 
-Transport retries may duplicate application effects.
-
-A new producer `emit()` call creates a new event identity. Do not repeat a business mutation solely to retry a failed delivery.
-
-For operations that cannot safely execute more than once, use an application-owned persistent idempotency mechanism keyed by `(source, id)`.
-
-For crash-safe delivery, use application-owned durable event persistence or an outbox with appropriate transaction boundaries.
-
-For confirmed Payload commit ordering, use explicit deferral and flush only after authoritative commit evidence.
+Transport retries may duplicate application effects, and a new `emit()` creates a new event identity: do not repeat a business mutation solely to retry a failed delivery. For operations that cannot safely run twice, use an application-owned persistent idempotency mechanism keyed by `(source, id)`. For crash-safe delivery, persist events yourself or use an outbox with appropriate transaction boundaries. For confirmed Payload commit ordering, use [explicit deferral](#explicit-deferral) and flush only after authoritative commit evidence.
 
 A successful invalidation request is not a substitute for verifying the resulting public content.
 
@@ -2353,6 +2435,10 @@ Behavior fixes worth knowing about:
 - De-duplication no longer treats binary `data` and a JSON object with the same indexes as identical.
 - `media` collections other than the slug `media` no longer fall back to `media` during locale resolution.
 - A globally excluded or explicitly disabled media collection no longer re-enables itself through media dependency handling.
+- Centrally enabled globals are now found as media dependents.
+- Payload log lines no longer contain exception messages, only the error class and a short code. Alerts that match message text must match the class or code instead.
+- A consumer applies its own `maxEvents` and `maxNormalizedBytes` to every batch, native batches included.
+- `CacheForbiddenError` is exported; it is thrown by `consume()` for a disallowed source.
 
 Payload and Next.js applications upgrade independently: the event protocol is unchanged, so a 0.4 producer still delivers to a 0.5 receiver and the reverse.
 

@@ -36,7 +36,8 @@ Relevant security concerns include:
 - Unsafe cache template rendering.
 - Framework dependency boundary violations.
 - Release artifact and supply-chain integrity.
+- Insecure guidance in the official documentation: an example that authenticates incorrectly, trusts unsigned input or leaks sensitive data is a defect of this project, not only of the reader's application. Report it the same way.
 
-Custom webhook adapters are application code. Their authentication is outside this scope, but the library's validation of what they return is in scope; see the [trust boundary](README.md#trust-boundary).
+Your own webhook adapters are application code, so the correctness of their authentication is your responsibility. The library's validation of what they return, and the adapters printed in the documentation, are in scope; see the [trust boundary](README.md#trust-boundary).
 
-See [Security and trust](README.md#security-and-trust) and [Reliability boundaries](README.md#reliability-boundaries) for the package's security model and application responsibilities.
+See [Security and reliability](README.md#security-and-reliability) for the package's security model and application responsibilities.
