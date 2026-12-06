@@ -1,7 +1,14 @@
-import type { CollectionConfig, Config, GlobalConfig, Plugin } from 'payload'
+import type {
+  CollectionConfig,
+  CollectionSlug,
+  Config,
+  GlobalConfig,
+  GlobalSlug,
+  Plugin,
+} from 'payload'
 import type { Dispatcher } from '../../core/types.js'
 import { isAbsoluteUri } from '../../core/uri.js'
-import { normalizeExcludeFields } from './exclude-fields.js'
+import { type EffectiveModel, resolveEffectiveConfig } from './effective-config.js'
 import {
   createCaptureCollectionPublicBeforeChange,
   createCaptureCollectionPublicBeforeDelete,
@@ -13,7 +20,6 @@ import {
   createGlobalRevalidateAfterChange,
   type RevalidationHookOptions,
 } from './lifecycle/revalidate.js'
-import { resolveMediaSlug } from './media/resolve-media-slug.js'
 import {
   createRevalidateMediaDependentsAfterChange,
   createRevalidateMediaDependentsBeforeDelete,
@@ -23,12 +29,8 @@ import {
   preserveLocalesOnPublishAll,
   restoreLocalesAfterPublishAll,
 } from './publish-all/index.js'
-import {
-  normalizeCollectionRevalidation,
-  normalizeGlobalRevalidation,
-  normalizeResourceMap,
-  type PayloadCacheInvalidationOptions,
-} from './revalidation-custom.js'
+import type { PayloadCacheInvalidationOptions } from './revalidation-custom.js'
+import { createPayloadWebhookDispatcher, type PayloadWebhookConfig } from './webhooks.js'
 
 const REVALIDATION_PLUGIN_APPLIED = Symbol('revalidation plugin applied')
 type ConfigWithRevalidationMarker = Config & {
@@ -36,33 +38,45 @@ type ConfigWithRevalidationMarker = Config & {
 }
 
 export type MediaPluginConfig =
+  | false
   | CollectionConfig
   | {
       collection: CollectionConfig
       excludeFields?: string[]
     }
 
-export type PluginSchemaExcludeConfig = boolean | PayloadCacheInvalidationOptions
+/** `true`/`false` or per-model options. */
+export type PayloadModelOptions = boolean | PayloadCacheInvalidationOptions
+
+type PayloadDeliveryConfig =
+  | { webhooks: PayloadWebhookConfig; dispatcher?: never }
+  | { dispatcher: Dispatcher; webhooks?: never }
 
 export type PayloadCacheInvalidationPluginConfig = {
-  dispatcher: Dispatcher
   /** Stable absolute CloudEvents source URI for this producer. */
   source: string
   /** Optional absolute CloudEvents schema URI attached to emitted events. */
   dataschema?: string
   /**
-   * Upload collection for media-dependent hooks (optional).
-   * Omitted → auto: only upload collection, or slug `media` among uploads.
+   * Upload collection for media dependency handling. Omitted: detected automatically
+   * (the only upload collection, or the one named `media`). `false` turns it off.
    */
   media?: MediaPluginConfig
   enabled?: boolean
-  /** Default exclude list when schema and per-slug plugin entries omit `excludeFields`. */
+  /** Ignored when deciding whether public content changed; combined with every other list. */
   excludeFields?: string[]
-  /** Per collection slug. Local `custom.cacheInvalidation` overrides these options. */
-  collections?: Record<string, PluginSchemaExcludeConfig>
-  /** Per global slug. Local `custom.cacheInvalidation` overrides these options. */
-  globals?: Record<string, PluginSchemaExcludeConfig>
-}
+  /**
+   * `true` selects every model except authentication and Payload system collections;
+   * a record opts models in or out one by one. Omitted: only models enabled locally.
+   */
+  collections?: true | Partial<Record<CollectionSlug, PayloadModelOptions>>
+  globals?: true | Partial<Record<GlobalSlug, PayloadModelOptions>>
+  /** Models that never take part, whatever else enables them. */
+  exclude?: {
+    collections?: readonly CollectionSlug[]
+    globals?: readonly GlobalSlug[]
+  }
+} & PayloadDeliveryConfig
 
 const appendHook = <T>(existing: T[] | T | undefined, hook: T): T[] => {
   if (!existing) return [hook]
@@ -84,55 +98,30 @@ const appendRevalidationAfterChange = <T>(
   return [...base, restore, revalidate]
 }
 
-const resolveMediaPluginConfig = (media?: MediaPluginConfig) => {
-  if (!media) return { collection: undefined, excludeFields: undefined }
-  if ('collection' in media) {
-    return {
-      collection: media.collection,
-      excludeFields: media.excludeFields,
-    }
-  }
-  return { collection: media, excludeFields: undefined }
-}
-
-const validateRevalidationExcludeFieldsOnConfig = (
-  collections: Readonly<Record<string, true | PayloadCacheInvalidationOptions>>,
-  globals: Readonly<Record<string, true | PayloadCacheInvalidationOptions>>,
-  pluginExcludeFields?: readonly string[],
-  mediaPluginExcludeFields?: readonly string[],
-): void => {
-  if (pluginExcludeFields?.length) normalizeExcludeFields(pluginExcludeFields)
-  if (mediaPluginExcludeFields?.length) normalizeExcludeFields(mediaPluginExcludeFields)
-  for (const options of [...Object.values(collections), ...Object.values(globals)]) {
-    if (options !== true && options.excludeFields) normalizeExcludeFields(options.excludeFields)
-  }
-}
+const toRecord = (map: ReadonlyMap<string, EffectiveModel>): Record<string, EffectiveModel> =>
+  Object.fromEntries(map)
 
 /**
- * Payload plugin: `custom.cacheInvalidation` on collections/globals → events → dispatcher.
- * Opt-in via `custom.cacheInvalidation` (like draftMode). Fail-open on dispatch.
+ * Payload plugin: model configuration → events → delivery.
+ * Opt-in per model (`collections`, `globals` or `custom.cacheInvalidation`). Fail-open on dispatch.
  */
 export function cacheInvalidation(config: PayloadCacheInvalidationPluginConfig): Plugin {
   const enabled = config.enabled !== false
-  if (!config.dispatcher || typeof config.dispatcher.dispatch !== 'function') {
-    throw new TypeError('cacheInvalidation: dispatcher must implement Dispatcher')
-  }
   if (!isAbsoluteUri(config.source)) {
     throw new TypeError('cacheInvalidation: source must be an absolute URI')
   }
   if (config.dataschema !== undefined && !isAbsoluteUri(config.dataschema)) {
     throw new TypeError('cacheInvalidation: dataschema must be an absolute URI')
   }
-  const dispatcher = config.dispatcher
-  const pluginExcludeFields = config.excludeFields
-  const { collection: mediaCollectionOverride, excludeFields: mediaPluginExcludeFields } =
-    resolveMediaPluginConfig(config.media)
-  const mediaHookOptions = {
-    source: config.source,
-    ...(config.dataschema === undefined ? {} : { dataschema: config.dataschema }),
-    pluginExcludeFields,
-    pluginCollectionExcludeFields: undefined,
-    mediaPluginExcludeFields,
+  if (enabled) {
+    const hasWebhooks = config.webhooks !== undefined
+    const hasDispatcher = config.dispatcher !== undefined
+    if (hasWebhooks === hasDispatcher) {
+      throw new TypeError('cacheInvalidation: configure exactly one of webhooks or dispatcher')
+    }
+    if (hasDispatcher && typeof config.dispatcher?.dispatch !== 'function') {
+      throw new TypeError('cacheInvalidation: dispatcher must implement Dispatcher')
+    }
   }
 
   return (incoming: Config): Config => {
@@ -141,22 +130,14 @@ export function cacheInvalidation(config: PayloadCacheInvalidationPluginConfig):
       throw new Error('cacheInvalidation: plugin is already applied to this Payload config')
     }
 
-    const mediaSlug = resolveMediaSlug(incoming, mediaCollectionOverride)
-
-    const collectionOptions = normalizeResourceMap(config.collections, incoming.collections ?? [])
-    const globalOptions = normalizeResourceMap(config.globals, incoming.globals ?? [])
-    validateRevalidationExcludeFieldsOnConfig(
-      collectionOptions,
-      globalOptions,
-      pluginExcludeFields,
-      mediaPluginExcludeFields,
-    )
+    const effective = resolveEffectiveConfig(incoming, config)
+    const dispatcher =
+      config.dispatcher ?? createPayloadWebhookDispatcher(config.webhooks, effective)
     const hookOptions: RevalidationHookOptions = {
       source: config.source,
       ...(config.dataschema === undefined ? {} : { dataschema: config.dataschema }),
-      pluginExcludeFields,
-      collections: collectionOptions,
-      globals: globalOptions,
+      collections: toRecord(effective.collections),
+      globals: toRecord(effective.globals),
     }
 
     const mirrorPublishAllLocalesToReq = mirrorPublishAllLocalesFlagsToReq()
@@ -168,27 +149,14 @@ export function cacheInvalidation(config: PayloadCacheInvalidationPluginConfig):
     const captureCollectionBeforeDelete = createCaptureCollectionPublicBeforeDelete()
     const captureGlobalBeforeChange = createCaptureGlobalPublicBeforeChange()
     const globalAfterChange = createGlobalRevalidateAfterChange(dispatcher, hookOptions)
-    const mediaRevalidationOptions = {
-      ...mediaHookOptions,
-      pluginCollectionExcludeFields: Object.fromEntries(
-        Object.entries(collectionOptions).flatMap(([slug, options]) =>
-          options !== true && options.excludeFields ? [[slug, options.excludeFields]] : [],
-        ),
-      ),
-      collections: collectionOptions,
-    }
-    const mediaAfterChange = createRevalidateMediaDependentsAfterChange(
-      dispatcher,
-      mediaRevalidationOptions,
-    )
-    const mediaBeforeDelete = createRevalidateMediaDependentsBeforeDelete(
-      dispatcher,
-      config.source,
-      mediaRevalidationOptions,
-    )
+    const mediaOptions = effective.media && { ...hookOptions, media: effective.media }
+    const mediaAfterChange =
+      mediaOptions && createRevalidateMediaDependentsAfterChange(dispatcher, mediaOptions)
+    const mediaBeforeDelete =
+      mediaOptions && createRevalidateMediaDependentsBeforeDelete(dispatcher, mediaOptions)
 
     const collections = (incoming.collections ?? []).map((collection: CollectionConfig) => {
-      if (mediaSlug && collection.slug === mediaSlug) {
+      if (effective.media?.slug === collection.slug && mediaAfterChange && mediaBeforeDelete) {
         return {
           ...collection,
           hooks: {
@@ -215,11 +183,10 @@ export function cacheInvalidation(config: PayloadCacheInvalidationPluginConfig):
         }
       }
 
-      const meta = collectionOptions[collection.slug]
-      if (!meta) return collection
+      if (!effective.collections.has(collection.slug)) return collection
 
-      const opts = normalizeCollectionRevalidation(meta)
-      let next = {
+      // Every lifecycle hook a correct invalidation needs is installed; there is no opt-out.
+      return {
         ...collection,
         hooks: {
           ...collection.hooks,
@@ -231,47 +198,26 @@ export function cacheInvalidation(config: PayloadCacheInvalidationPluginConfig):
             captureCollectionBeforeChange,
             ...prependHook(collection.hooks?.beforeChange, preserveLocalesBeforeChange),
           ],
+          afterChange: appendRevalidationAfterChange(
+            collection.hooks?.afterChange,
+            restoreLocalesAfterChange,
+            collectionAfterChange,
+          ),
+          beforeDelete: [
+            captureCollectionBeforeDelete,
+            ...(collection.hooks?.beforeDelete
+              ? Array.isArray(collection.hooks.beforeDelete)
+                ? collection.hooks.beforeDelete
+                : [collection.hooks.beforeDelete]
+              : []),
+          ],
+          afterDelete: appendHook(collection.hooks?.afterDelete, collectionAfterDelete),
         },
       }
-      if (opts.hooks.includes('afterChange')) {
-        next = {
-          ...next,
-          hooks: {
-            ...next.hooks,
-            afterChange: appendRevalidationAfterChange(
-              next.hooks?.afterChange,
-              restoreLocalesAfterChange,
-              collectionAfterChange,
-            ),
-          },
-        }
-      }
-      if (opts.hooks.includes('afterDelete')) {
-        next = {
-          ...next,
-          hooks: {
-            ...next.hooks,
-            beforeDelete: [
-              captureCollectionBeforeDelete,
-              ...(next.hooks?.beforeDelete
-                ? Array.isArray(next.hooks.beforeDelete)
-                  ? next.hooks.beforeDelete
-                  : [next.hooks.beforeDelete]
-                : []),
-            ],
-            afterDelete: appendHook(next.hooks?.afterDelete, collectionAfterDelete),
-          },
-        }
-      }
-      return next
     })
 
     const globals = (incoming.globals ?? []).map((global: GlobalConfig) => {
-      const meta = globalOptions[global.slug]
-      if (!meta) return global
-
-      const opts = normalizeGlobalRevalidation(meta)
-      if (!opts.hooks.includes('afterChange')) return global
+      if (!effective.globals.has(global.slug)) return global
 
       return {
         ...global,

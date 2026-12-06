@@ -325,6 +325,7 @@ describe('media-dependent cacheInvalidation (SQLite integration)', () => {
       req: { payload } as never,
       locales: ['en'],
       operation: 'update',
+      revalidationOptions: { collections: { posts: {} } },
     })
 
     expect(complete).toBe(true)

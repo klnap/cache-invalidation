@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, mock } from 'bun:test'
 import { createHmac } from 'node:crypto'
 import { Webhook } from 'standardwebhooks'
-import { http } from '../../../src/dispatchers/http/index.ts'
+import { createWebhookDispatcher } from '../../../src/webhooks/index.ts'
 import type { CloudEvent } from '../../../src/core/cloudevents.ts'
 
 const secret = `whsec_${Buffer.from('test-secret').toString('base64')}`
@@ -37,7 +37,7 @@ describe('http dispatcher', () => {
     const fetchMock = mock(async () => new Response(null, { status: 202 }))
     globalThis.fetch = fetchMock as unknown as typeof fetch
 
-    const result = await http({
+    const result = await createWebhookDispatcher({
       targets: { website: { url: 'https://example.test/revalidate', secret } },
     }).dispatch({ events: [event('one')] })
 
@@ -82,7 +82,7 @@ describe('http dispatcher', () => {
         },
       },
     }
-    const dispatcher = http(config)
+    const dispatcher = createWebhookDispatcher(config)
     config.targets.website.url = 'http://changed.example/revalidate'
     config.targets.website.secret = 'not-a-webhook-secret'
     config.targets.website.filter.type.push('payload.collection.products')
@@ -120,7 +120,7 @@ describe('http dispatcher', () => {
       ...event('ignored', 'update', 'payload.collection.products'),
     }
 
-    const result = await http({
+    const result = await createWebhookDispatcher({
       maxEventItems: 2,
       targets: {
         all: { url: 'https://all.test', secret },
@@ -157,7 +157,7 @@ describe('http dispatcher', () => {
       return new Response(null, { status: String(input).includes('bad') ? 400 : 204 })
     }) as unknown as typeof fetch
 
-    const result = await http({
+    const result = await createWebhookDispatcher({
       targets: {
         good: { url: 'https://good.test', secret },
         bad: { url: 'https://bad.test', secret },
@@ -178,7 +178,7 @@ describe('http dispatcher', () => {
     const fetchMock = mock(async () => new Response(null, { status: 204 }))
     globalThis.fetch = fetchMock as unknown as typeof fetch
 
-    const result = await http({
+    const result = await createWebhookDispatcher({
       targets: { website: { url: 'https://example.test', secret } },
     }).dispatch({ events: [event('one')], targets: ['missing'] })
 
@@ -202,7 +202,7 @@ describe('http dispatcher', () => {
       return new Response(null, { status: attempts.length === 1 ? 503 : 204 })
     }) as unknown as typeof fetch
 
-    const result = await http({
+    const result = await createWebhookDispatcher({
       retries: 1,
       retryDelayMs: 1,
       targets: { website: { url: 'https://example.test', secret } },
@@ -219,21 +219,25 @@ describe('http dispatcher', () => {
   it('names the target and distinguishes missing from malformed signing secrets', () => {
     const url = 'https://example.test/revalidate'
     expect(() =>
-      http({ targets: { website: { url, secret: undefined as unknown as string } } }),
+      createWebhookDispatcher({
+        targets: { website: { url, secret: undefined as unknown as string } },
+      }),
     ).toThrow('HTTP target "website" is missing its signing secret')
-    expect(() => http({ targets: { website: { url, secret: 'plain-token' } } })).toThrow(
-      'HTTP target "website" has a malformed signing secret',
-    )
-    expect(() => http({ targets: { website: { url, secret: 'whsec_!!!not-base64' } } })).toThrow(
-      'HTTP target "website" has a malformed signing secret',
-    )
+    expect(() =>
+      createWebhookDispatcher({ targets: { website: { url, secret: 'plain-token' } } }),
+    ).toThrow('HTTP target "website" has a malformed signing secret')
+    expect(() =>
+      createWebhookDispatcher({ targets: { website: { url, secret: 'whsec_!!!not-base64' } } }),
+    ).toThrow('HTTP target "website" has a malformed signing secret')
   })
 
   it('rejects inherited target credentials and unsafe dispatcher configuration objects', () => {
     const inheritedTarget = Object.create({ url: 'https://example.test', secret })
-    expect(() => http({ targets: { website: inheritedTarget } })).toThrow(/plain object/)
+    expect(() => createWebhookDispatcher({ targets: { website: inheritedTarget } })).toThrow(
+      /plain object/,
+    )
     expect(() =>
-      http({
+      createWebhookDispatcher({
         targets: { website: { url: 'https://example.test', secret } },
         allowInsecure: 'yes' as never,
       }),
@@ -246,26 +250,39 @@ describe('http dispatcher', () => {
         get: () => 1,
       },
     )
-    expect(() => http(configWithGetter)).toThrow(/data property/)
+    expect(() => createWebhookDispatcher(configWithGetter)).toThrow(/data property/)
   })
 
   it('validates HTTPS targets and bounded event chunk sizes at configuration time', () => {
-    expect(() => http({ targets: {} })).toThrow()
-    expect(() => http({ targets: { website: { url: 'ftp://example.test', secret } } })).toThrow()
-    expect(() => http({ targets: { website: { url: 'http://example.test', secret } } })).toThrow()
+    expect(() => createWebhookDispatcher({ targets: {} })).toThrow()
+    expect(() =>
+      createWebhookDispatcher({ targets: { website: { url: 'ftp://example.test', secret } } }),
+    ).toThrow()
+    expect(() =>
+      createWebhookDispatcher({ targets: { website: { url: 'http://example.test', secret } } }),
+    ).toThrow()
     for (const retries of [-1, 11, Number.POSITIVE_INFINITY, Number.NaN]) {
       expect(() =>
-        http({ targets: { website: { url: 'https://example.test', secret } }, retries }),
+        createWebhookDispatcher({
+          targets: { website: { url: 'https://example.test', secret } },
+          retries,
+        }),
       ).toThrow()
     }
     expect(() =>
-      http({ targets: { website: { url: 'https://example.test', secret } }, retryDelayMs: -1 }),
+      createWebhookDispatcher({
+        targets: { website: { url: 'https://example.test', secret } },
+        retryDelayMs: -1,
+      }),
     ).toThrow()
     expect(() =>
-      http({ targets: { website: { url: 'https://example.test', secret } }, timeoutMs: 60_001 }),
+      createWebhookDispatcher({
+        targets: { website: { url: 'https://example.test', secret } },
+        timeoutMs: 60_001,
+      }),
     ).toThrow()
     expect(() =>
-      http({
+      createWebhookDispatcher({
         targets: { website: { url: 'https://example.test', secret } },
         maxEventItems: 1001,
       }),
@@ -278,7 +295,7 @@ describe('http dispatcher', () => {
       retryCalls += 1
       return new Response(null, { status: retryCalls === 1 ? 429 : 204 })
     }) as unknown as typeof fetch
-    const retried = await http({
+    const retried = await createWebhookDispatcher({
       retries: 1,
       retryDelayMs: 0,
       targets: { website: { url: 'https://example.test', secret } },
@@ -290,7 +307,7 @@ describe('http dispatcher', () => {
       timedOutCalls += 1
       return new Response(null, { status: timedOutCalls === 1 ? 408 : 204 })
     }) as unknown as typeof fetch
-    const requestTimeout = await http({
+    const requestTimeout = await createWebhookDispatcher({
       retries: 1,
       retryDelayMs: 0,
       targets: { website: { url: 'https://example.test', secret } },
@@ -306,7 +323,7 @@ describe('http dispatcher', () => {
         headers: retryAfterTimes.length === 1 ? { 'retry-after': '1' } : undefined,
       })
     }) as unknown as typeof fetch
-    const retryAfter = await http({
+    const retryAfter = await createWebhookDispatcher({
       retries: 1,
       retryDelayMs: 0,
       targets: { website: { url: 'https://example.test', secret } },
@@ -321,7 +338,7 @@ describe('http dispatcher', () => {
         }),
     )
     globalThis.fetch = deadlineFetch as unknown as typeof fetch
-    const deadline = await http({
+    const deadline = await createWebhookDispatcher({
       timeoutMs: 100,
       deadlineMs: 10,
       retries: 10,
@@ -334,7 +351,7 @@ describe('http dispatcher', () => {
   it('does not send a single event larger than the configured body limit', async () => {
     const fetchMock = mock(async () => new Response(null, { status: 204 }))
     globalThis.fetch = fetchMock as unknown as typeof fetch
-    const result = await http({
+    const result = await createWebhookDispatcher({
       maxBodyBytes: 100,
       targets: { website: { url: 'https://example.test', secret } },
     }).dispatch({ events: [event('large', 'x'.repeat(200))] })
@@ -356,7 +373,7 @@ describe('http dispatcher', () => {
       JSON.stringify([event('1'), event('2')]),
     ).byteLength
 
-    const result = await http({
+    const result = await createWebhookDispatcher({
       maxBodyBytes,
       targets: { website: { url: 'https://example.test', secret } },
     }).dispatch({ events: ['1', '2', '3', '4', '5'].map((id) => event(id)) })
@@ -369,5 +386,85 @@ describe('http dispatcher', () => {
     expect(
       sent.map((body) => (Array.isArray(JSON.parse(body)) ? JSON.parse(body).length : 1)),
     ).toEqual([2, 2, 1])
+  })
+})
+
+describe('functional target filters', () => {
+  const targets = (website: unknown, shop: unknown) => ({
+    website: { url: 'https://website.test/hook', secret, filter: website },
+    shop: { url: 'https://shop.test/hook', secret, filter: shop },
+  })
+  const urls = (fetchMock: ReturnType<typeof mock>) =>
+    fetchMock.mock.calls.map(([url]) => String(url))
+
+  it('delivers only the events a predicate selects and sends no request when none match', async () => {
+    const fetchMock = mock(async () => new Response(null, { status: 202 }))
+    globalThis.fetch = fetchMock as unknown as typeof fetch
+    const result = await createWebhookDispatcher({
+      targets: targets(
+        (e: CloudEvent) => e.id === 'rev_a',
+        (e: CloudEvent) => e.id === 'rev_none',
+      ),
+    } as never).dispatch({ events: [event('a'), event('b')] })
+
+    expect(urls(fetchMock)).toEqual(['https://website.test/hook'])
+    expect(result.status).toBe('accepted')
+    expect(result.results.find((r) => r.target === 'shop')).toMatchObject({
+      status: 'skipped',
+      skippedReason: 'no-matching-events',
+    })
+    expect(result.results.find((r) => r.target === 'website')?.eventIds).toEqual([
+      { source: 'urn:test:cms', id: 'rev_a' },
+    ])
+  })
+
+  it('reports a throwing or non-boolean predicate as a target failure, not a skip', async () => {
+    for (const bad of [
+      () => {
+        throw new Error('boom')
+      },
+      () => 'yes',
+      () => undefined,
+    ]) {
+      const fetchMock = mock(async () => new Response(null, { status: 202 }))
+      globalThis.fetch = fetchMock as unknown as typeof fetch
+      const result = await createWebhookDispatcher({
+        targets: targets(undefined, bad),
+      } as never).dispatch({ events: [event('a')] })
+
+      expect(urls(fetchMock)).toEqual(['https://website.test/hook'])
+      expect(result.status).toBe('partial')
+      const shop = result.results.find((r) => r.target === 'shop')
+      expect(shop).toMatchObject({ status: 'failed', attempts: 0 })
+      expect(shop?.error?.code).toBe('FILTER_FAILED')
+      expect(JSON.stringify(result)).not.toContain('boom')
+    }
+  })
+
+  it('isolates predicate mutations from other targets', async () => {
+    const fetchMock = mock(async () => new Response(null, { status: 202 }))
+    globalThis.fetch = fetchMock as unknown as typeof fetch
+    await createWebhookDispatcher({
+      targets: targets(
+        (e: { type: string; data: { operation: string } }) => {
+          e.type = 'tampered'
+          e.data.operation = 'tampered'
+          return true
+        },
+        () => true,
+      ),
+    } as never).dispatch({ events: [event('a')] })
+    for (const [, init] of fetchMock.mock.calls as unknown as [string, RequestInit][]) {
+      expect(String(init.body)).not.toContain('tampered')
+    }
+  })
+
+  it('still accepts selector objects', async () => {
+    const fetchMock = mock(async () => new Response(null, { status: 202 }))
+    globalThis.fetch = fetchMock as unknown as typeof fetch
+    await createWebhookDispatcher({
+      targets: targets({ type: 'payload.collection.pages' }, { type: 'other' }),
+    } as never).dispatch({ events: [event('a')] })
+    expect(urls(fetchMock)).toEqual(['https://website.test/hook'])
   })
 })

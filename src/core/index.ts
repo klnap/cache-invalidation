@@ -17,11 +17,12 @@ export type {
 } from './producer.js'
 export {
   CacheConfigurationError,
+  CacheForbiddenError,
   CacheRequestError,
   CacheSchemaError,
   CacheSourceError,
 } from './errors.js'
-export type { EventSelector } from './event-selector.js'
+export type { EventFilter, EventSelector } from './event-selector.js'
 export { matchesEventSelector } from './event-selector.js'
 export type { ResourceChangeV1, ResourceChangeV1Data } from './resource-changed-schema.js'
 export { resourceChangeV1DataSchema } from './resource-changed-schema.js'

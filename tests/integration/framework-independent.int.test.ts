@@ -2,10 +2,10 @@ import { afterEach, describe, expect, it } from 'bun:test'
 import { once } from 'node:events'
 import { createServer, type Server } from 'node:http'
 import { Readable } from 'node:stream'
-import { createWebhookHandler } from '../../src/consumers/http/index.js'
+import { createWebhookHandler } from '../../src/webhooks/index.js'
 import type { CloudEvent } from '../../src/core/cloudevents.js'
 import { createCacheInvalidationProducer } from '../../src/core/producer.js'
-import { http } from '../../src/dispatchers/http/index.js'
+import { createWebhookDispatcher } from '../../src/webhooks/index.js'
 
 const secret = `whsec_${Buffer.from('framework-independent-integration').toString('base64')}`
 
@@ -109,7 +109,7 @@ describe('framework-independent producer and HTTP consumer', () => {
 
     const producer = createCacheInvalidationProducer({
       source: 'https://catalog.example.com',
-      dispatcher: http({
+      dispatcher: createWebhookDispatcher({
         allowInsecure: true,
         retries: 0,
         targets: { website: { url: `http://127.0.0.1:${address.port}/events`, secret } },

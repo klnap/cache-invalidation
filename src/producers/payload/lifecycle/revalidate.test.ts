@@ -410,8 +410,8 @@ describe('revalidate', () => {
   })
 
   const createTestRevalidate = async (targets: Array<{ url: string; secret: string }>) => {
-    const { http } = await import('../../../dispatchers/http/index.js')
-    const dispatcher = http({
+    const { createWebhookDispatcher } = await import('../../../webhooks/index.js')
+    const dispatcher = createWebhookDispatcher({
       targets: Object.fromEntries(
         targets.map((target, index) => [
           `target-${index}`,
@@ -836,13 +836,13 @@ describe('revalidate', () => {
   })
 
   it('dispatches global single-locale publish when title changes within batch window', async () => {
-    const { http } = await import('../../../dispatchers/http/index.js')
+    const { createWebhookDispatcher } = await import('../../../webhooks/index.js')
     const fetchMock = mock(() => Promise.resolve({ ok: true, status: 200 }))
     // @ts-expect-error test double
     globalThis.fetch = fetchMock
 
     const saveAt = '2026-01-01T12:00:30.000Z'
-    const dispatcher = http({
+    const dispatcher = createWebhookDispatcher({
       targets: { website: { url: 'http://frontend.test/api/revalidate', secret: 'whsec_cw==' } },
       allowInsecure: true,
     })
@@ -889,14 +889,14 @@ describe('revalidate', () => {
     expect(fetchMock).toHaveBeenCalled()
   })
 
-  it('skips dispatch when only plugin excludeFields change', async () => {
-    const { http } = await import('../../../dispatchers/http/index.js')
+  it('skips dispatch when only an excluded field changes', async () => {
+    const { createWebhookDispatcher } = await import('../../../webhooks/index.js')
     const fetchMock = mock(() => Promise.resolve({ ok: true, status: 200 }))
     // @ts-expect-error test double
     globalThis.fetch = fetchMock
 
     const saveAt = '2026-01-01T12:00:00.000Z'
-    const dispatcher = http({
+    const dispatcher = createWebhookDispatcher({
       targets: { website: { url: 'http://frontend.test/api/revalidate', secret: 'whsec_cw==' } },
       allowInsecure: true,
     })
@@ -946,86 +946,23 @@ describe('revalidate', () => {
         collection: { slug: 'projects', versions: { drafts: true } },
       } as unknown as RevalidateArgs,
       dispatcher,
-      { source: 'https://cms.example/revalidation', pluginExcludeFields: ['name'] },
+      {
+        source: 'https://cms.example/revalidation',
+        collections: { projects: { excludeFields: ['name'] } },
+      },
     )
 
     expect(fetchMock).not.toHaveBeenCalled()
   })
 
-  it('dispatches when schema excludeFields replaces plugin list', async () => {
-    const { http } = await import('../../../dispatchers/http/index.js')
-    const fetchMock = mock(() => Promise.resolve({ ok: true, status: 200 }))
-    // @ts-expect-error test double
-    globalThis.fetch = fetchMock
-
-    const saveAt = '2026-01-01T12:00:00.000Z'
-    const dispatcher = http({
-      targets: { website: { url: 'http://frontend.test/api/revalidate', secret: 'whsec_cw==' } },
-      allowInsecure: true,
-    })
-
-    await runCommitted(
-      {
-        operation: 'update',
-        req: {
-          ...baseReq,
-          payload: {
-            ...baseReq.payload,
-            logger: { error: mock(() => {}), info: mock(() => {}) },
-            findByID: mock(() =>
-              Promise.resolve({
-                id: '1',
-                title: 'Hello',
-                name: 'New admin label',
-                _status: 'published',
-              }),
-            ),
-            findVersions: mock(() =>
-              Promise.resolve({
-                docs: [
-                  {
-                    updatedAt: saveAt,
-                    version: {
-                      title: 'Hello',
-                      name: 'Old admin label',
-                      _status: 'published',
-                    },
-                  },
-                  {
-                    updatedAt: '2026-01-01T11:00:00.000Z',
-                    version: {
-                      title: 'Hello',
-                      name: 'Old admin label',
-                      _status: 'published',
-                    },
-                  },
-                ],
-              }),
-            ),
-          },
-        },
-        doc: { id: '1', title: 'Hello', name: 'New admin label', _status: 'published' },
-        collection: {
-          slug: 'projects',
-          versions: { drafts: true },
-          custom: { cacheInvalidation: { excludeFields: ['description'] } },
-        },
-      } as unknown as RevalidateArgs,
-      dispatcher,
-      { source: 'https://cms.example/revalidation', pluginExcludeFields: ['name'] },
-    )
-
-    expect(fetchMock).toHaveBeenCalledTimes(1)
-  })
-
   it('dispatches all published locales when identifier changes on one tab (language switcher slugs)', async () => {
-    const { http } = await import('../../../dispatchers/http/index.js')
+    const { createWebhookDispatcher } = await import('../../../webhooks/index.js')
     const fetchMock = mock(() => Promise.resolve({ ok: true, status: 200 }))
     // @ts-expect-error test double
     globalThis.fetch = fetchMock
 
     const saveAt = '2026-01-01T12:00:00.000Z'
-    const dispatcher = http({
+    const dispatcher = createWebhookDispatcher({
       targets: { website: { url: 'http://frontend.test/api/revalidate', secret: 'whsec_cw==' } },
       allowInsecure: true,
     })

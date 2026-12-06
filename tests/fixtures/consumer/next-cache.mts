@@ -1,6 +1,6 @@
 import { defineCache } from '@klnap/cache-invalidation/consumers/next'
 
-export const { config, tags, paths } = defineCache({
+export const cache = defineCache({
   tags: { product: 'product:[id]' },
   paths: {
     product: '/products/[slug]',
@@ -15,6 +15,8 @@ export const { config, tags, paths } = defineCache({
     },
   }),
 })
+
+export const { tags, paths } = cache
 
 defineCache({
   paths: { product: '/products/[slug]' },

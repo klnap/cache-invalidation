@@ -141,7 +141,7 @@ describe('composable commerce projection', () => {
         },
       },
     })
-    return createCacheInvalidationHandler({ config: config.config, secret })
+    return createCacheInvalidationHandler({ cache: config, secret })
   }
 
   it('projects Payload and Medusa changes before Next invalidation, including old and new identifiers', async () => {

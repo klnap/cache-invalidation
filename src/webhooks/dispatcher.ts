@@ -1,33 +1,33 @@
 import { Webhook } from 'standardwebhooks'
-import { aggregateDispatchOutcomes, createDispatchError } from '../../core/dispatch-outcome.js'
+import { aggregateDispatchOutcomes, createDispatchError } from '../core/dispatch-outcome.js'
 import {
   assertLimit,
   DEFAULT_MAX_BODY_BYTES,
   DEFAULT_MAX_EVENTS,
   MAX_BODY_BYTES_CEILING,
   MAX_EVENTS_CEILING,
-} from '../../core/event-limits.js'
+} from '../core/event-limits.js'
 import {
   CLOUDEVENTS_BATCH_JSON,
   CLOUDEVENTS_JSON,
   serializeCloudEvent,
   serializeCloudEventBatch,
-} from '../../core/cloudevents.js'
-import { matchesEventSelector } from '../../core/event-selector.js'
+} from '../core/cloudevents.js'
+import { matchesEventSelector, type EventFilter } from '../core/event-selector.js'
 import type {
   DeliveryStatus,
   Dispatcher,
   DispatchInput,
   DispatchOutcome,
   TargetDispatchResult,
-} from '../../core/types.js'
-import type { CloudEvent } from '../../core/cloudevents.js'
-import { type TargetConfig, toTargetList, validateTarget } from './targets.js'
+} from '../core/types.js'
+import type { CloudEvent } from '../core/cloudevents.js'
+import { type WebhookTargetConfig, toTargetList, validateTarget } from './targets.js'
 
-export type { CacheInvalidationTarget, TargetConfig } from './targets.js'
-export type HttpDispatchInput = DispatchInput & { targets?: readonly string[] }
-export type HttpDispatcher = Omit<Dispatcher, 'dispatch'> & {
-  dispatch(input: HttpDispatchInput): Promise<DispatchOutcome>
+export type { WebhookTargetConfig } from './targets.js'
+export type WebhookDispatchInput = DispatchInput & { targets?: readonly string[] }
+export type WebhookDispatcher = Omit<Dispatcher, 'dispatch'> & {
+  dispatch(input: WebhookDispatchInput): Promise<DispatchOutcome>
 }
 
 const MAX_CONCURRENT_DELIVERIES = 4
@@ -36,8 +36,8 @@ const MAX_ATTEMPT_TIMEOUT_MS = 60_000
 const MAX_DEADLINE_MS = 300_000
 const MAX_RETRY_DELAY_MS = 60_000
 
-export type HttpDispatcherConfig = {
-  targets: TargetConfig
+export type WebhookDispatcherConfig = {
+  targets: WebhookTargetConfig
   timeoutMs?: number
   deadlineMs?: number
   retries?: number
@@ -282,6 +282,21 @@ const chunkEvents = (
   return result
 }
 
+const selectEvents = (
+  events: readonly CloudEvent[],
+  filter: EventFilter | undefined,
+): CloudEvent[] => {
+  if (filter === undefined) return [...events]
+  if (typeof filter !== 'function') {
+    return events.filter((event) => matchesEventSelector(event, filter))
+  }
+  return events.filter((event) => {
+    const matched: unknown = filter(structuredClone(event))
+    if (typeof matched !== 'boolean') throw new TypeError('target filter must return a boolean')
+    return matched
+  })
+}
+
 const runBounded = async <T, R>(
   items: readonly T[],
   worker: (item: T) => Promise<R>,
@@ -299,14 +314,14 @@ const runBounded = async <T, R>(
   return results
 }
 
-export const http = (config: HttpDispatcherConfig): HttpDispatcher => {
+export const createWebhookDispatcher = (config: WebhookDispatcherConfig): WebhookDispatcher => {
   if (
     typeof config !== 'object' ||
     config === null ||
     Array.isArray(config) ||
     ![Object.prototype, null].includes(Object.getPrototypeOf(config))
   ) {
-    throw new TypeError('http() requires a plain configuration object')
+    throw new TypeError('createWebhookDispatcher() requires a plain configuration object')
   }
   const allowedConfigKeys = new Set([
     'targets',
@@ -320,22 +335,24 @@ export const http = (config: HttpDispatcherConfig): HttpDispatcher => {
   ])
   for (const key of Reflect.ownKeys(config)) {
     if (typeof key !== 'string' || !allowedConfigKeys.has(key)) {
-      throw new TypeError(`http() has an unsupported configuration property "${String(key)}"`)
+      throw new TypeError(
+        `createWebhookDispatcher() has an unsupported configuration property "${String(key)}"`,
+      )
     }
     const descriptor = Object.getOwnPropertyDescriptor(config, key)
     if (!descriptor || !('value' in descriptor) || !descriptor.enumerable) {
       throw new TypeError(
-        `http() configuration property "${key}" must be an enumerable data property`,
+        `createWebhookDispatcher() configuration property "${key}" must be an enumerable data property`,
       )
     }
   }
   if (config.allowInsecure !== undefined && typeof config.allowInsecure !== 'boolean') {
-    throw new TypeError('http() allowInsecure must be a boolean')
+    throw new TypeError('createWebhookDispatcher() allowInsecure must be a boolean')
   }
   if (!Object.hasOwn(config, 'targets') || !config.targets || typeof config.targets !== 'object') {
-    throw new TypeError('http() requires a named targets record')
+    throw new TypeError('createWebhookDispatcher() requires a named targets record')
   }
-  if (!Object.keys(config.targets).length) throw new Error('http dispatcher requires targets')
+  if (!Object.keys(config.targets).length) throw new Error('Webhook dispatcher requires targets')
   const allTargets = toTargetList(config.targets).map((target) => {
     validateTarget(target.name, target, config.allowInsecure)
     try {
@@ -346,29 +363,11 @@ export const http = (config: HttpDispatcherConfig): HttpDispatcher => {
         { cause },
       )
     }
-    const filter = target.filter
-      ? Object.freeze({
-          ...(target.filter.source === undefined
-            ? {}
-            : {
-                source: Array.isArray(target.filter.source)
-                  ? Object.freeze([...target.filter.source])
-                  : target.filter.source,
-              }),
-          ...(target.filter.type === undefined
-            ? {}
-            : {
-                type: Array.isArray(target.filter.type)
-                  ? Object.freeze([...target.filter.type])
-                  : target.filter.type,
-              }),
-        })
-      : undefined
     return Object.freeze({
       name: target.name,
       url: target.url,
       secret: target.secret,
-      ...(filter ? { filter } : {}),
+      ...(target.filter ? { filter: target.filter } : {}),
     })
   })
   const targetNames = new Set(allTargets.map(({ name }) => name))
@@ -402,7 +401,7 @@ export const http = (config: HttpDispatcherConfig): HttpDispatcher => {
     MAX_RETRY_DELAY_MS,
   )
   return {
-    async dispatch(input: HttpDispatchInput): Promise<DispatchOutcome> {
+    async dispatch(input: WebhookDispatchInput): Promise<DispatchOutcome> {
       const deadlineAt = performance.now() + deadlineMs
       const deadline = new AbortController()
       const timer = setTimeout(() => deadline.abort(), deadlineMs)
@@ -434,9 +433,20 @@ export const http = (config: HttpDispatcherConfig): HttpDispatcher => {
         const jobs = allTargets
           .filter(({ name }) => selected.has(name))
           .flatMap((target): { target: Target; events: CloudEvent[]; tooLarge: boolean }[] => {
-            const events = input.events.filter(
-              (event) => !target.filter || matchesEventSelector(event, target.filter),
-            )
+            let events: CloudEvent[]
+            try {
+              events = selectEvents(input.events, target.filter)
+            } catch {
+              // An undecidable filter is a delivery failure for this target, never a quiet skip.
+              skipped.push({
+                target: target.name,
+                status: 'failed',
+                attempts: 0,
+                eventIds: input.events.map(({ source, id }) => ({ source, id })),
+                error: createDispatchError('FILTER_FAILED', 'target filter failed'),
+              })
+              return []
+            }
             if (events.length === 0) {
               skipped.push({
                 target: target.name,

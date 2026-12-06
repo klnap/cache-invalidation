@@ -1,8 +1,8 @@
 import { describe, expect, it, mock } from 'bun:test'
 import { Webhook } from 'standardwebhooks'
 import * as v from 'valibot'
-import { CLOUDEVENTS_BATCH_JSON, CLOUDEVENTS_JSON } from '../../core/cloudevents.js'
-import { createWebhookHandler } from './index.js'
+import { CLOUDEVENTS_BATCH_JSON, CLOUDEVENTS_JSON } from '../core/cloudevents.js'
+import { createWebhookHandler } from './handler.js'
 
 const secret = `whsec_${Buffer.from('generic receiver test secret').toString('base64')}`
 const body = JSON.stringify({

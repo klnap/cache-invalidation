@@ -1,3 +1,4 @@
+import { PluginDiagnosticError } from './diagnostics.js'
 import type { CloudEvent } from '../../core/cloudevents.js'
 import type { RevalidationChange } from './lifecycle/types.js'
 
@@ -11,7 +12,9 @@ export const changesToRevalidationEvents = (
   changes.map((change) => {
     const { before, after } = change
     if (before === undefined || after === undefined) {
-      throw new Error('Payload revalidation requires known public before and after snapshots')
+      throw new PluginDiagnosticError(
+        'Payload revalidation requires known public before and after snapshots',
+      )
     }
     return {
       specversion: '1.0',

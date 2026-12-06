@@ -1,8 +1,8 @@
 import { once } from 'node:events'
 import { createServer, type IncomingMessage, type Server } from 'node:http'
-import { createWebhookHandler } from '../src/consumers/http/index.js'
+import { createWebhookHandler } from '../src/webhooks/index.js'
 import type { CloudEvent } from '../src/core/cloudevents.js'
-import { http } from '../src/dispatchers/http/index.js'
+import { createWebhookDispatcher } from '../src/webhooks/index.js'
 
 const secretFor = (name: string) => `whsec_${Buffer.from(`performance-${name}`).toString('base64')}`
 const receivers = new Map<string, { server: Server; requests: number; events: number }>()
@@ -64,7 +64,7 @@ const urls = Object.fromEntries(
     ['website', 'shop', 'museum'].map(async (name) => [name, await startReceiver(name)]),
   ),
 )
-const dispatcher = http({
+const dispatcher = createWebhookDispatcher({
   allowInsecure: true,
   deadlineMs: 5_000,
   retries: 0,

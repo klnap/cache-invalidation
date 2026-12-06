@@ -6,8 +6,8 @@ export type {
   CacheInvalidationRuleContext,
   CacheInvalidationRuleResult,
   CacheProfile,
-  DefineCacheInput,
+  CacheConfig,
 } from './define-cache.js'
 export { defineCache } from './define-cache.js'
-export { createCacheInvalidationHandler } from './runtime.js'
+export { createCacheInvalidationHandler, createNextCacheConsumer } from './runtime.js'
 export type { PathTemplate, TagTemplate } from './host-types.js'

@@ -1,12 +1,12 @@
-import type { EventSelector } from '../../core/event-selector.js'
+import type { EventFilter } from '../core/event-selector.js'
 
-export type CacheInvalidationTarget = {
+export type WebhookTarget = {
   url: string
   secret: string
-  filter?: EventSelector
+  filter?: EventFilter
 }
 
-export type TargetConfig = Record<string, CacheInvalidationTarget>
+export type WebhookTargetConfig = Record<string, WebhookTarget>
 
 const isPlainRecord = (value: unknown): value is Record<string, unknown> => {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) return false
@@ -29,7 +29,7 @@ const normalizeSelector = (
   return Array.isArray(value) ? (Object.freeze([...values]) as string[]) : (value as string)
 }
 
-export const toTargetList = (config: TargetConfig) => {
+export const toTargetList = (config: WebhookTargetConfig) => {
   if (!isPlainRecord(config)) throw new TypeError('HTTP targets must be a plain record')
   return Reflect.ownKeys(config).map((key) => {
     if (typeof key !== 'string' || key.length === 0) {
@@ -53,8 +53,10 @@ export const toTargetList = (config: TargetConfig) => {
         throw new TypeError(`HTTP target "${key}" options must be enumerable data properties`)
       }
     }
-    let filter: EventSelector | undefined
-    if (value.filter !== undefined) {
+    let filter: EventFilter | undefined
+    if (typeof value.filter === 'function') {
+      filter = value.filter as EventFilter
+    } else if (value.filter !== undefined) {
       if (!isPlainRecord(value.filter))
         throw new TypeError(`HTTP target "${key}" filter must be a plain object`)
       for (const property of Reflect.ownKeys(value.filter)) {
@@ -84,7 +86,7 @@ export const toTargetList = (config: TargetConfig) => {
 
 export const validateTarget = (
   name: string,
-  target: CacheInvalidationTarget,
+  target: WebhookTarget,
   allowInsecure = false,
 ): void => {
   if (!name) throw new TypeError('HTTP target name must be non-empty')

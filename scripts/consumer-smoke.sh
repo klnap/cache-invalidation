@@ -37,14 +37,14 @@ npm install --no-audit --no-fund "$tarball" >/dev/null
 cat > minimal-smoke.mjs <<'JS'
 import assert from 'node:assert/strict'
 import * as core from '@klnap/cache-invalidation'
-import { http } from '@klnap/cache-invalidation/dispatchers/http'
-import { createWebhookHandler } from '@klnap/cache-invalidation/consumers/http'
+import { createWebhookDispatcher, createWebhookHandler } from '@klnap/cache-invalidation/webhooks'
 import { createCacheInvalidationProducer } from '@klnap/cache-invalidation'
+import { createCacheConsumer } from '@klnap/cache-invalidation/consumers'
 import { createServer } from 'node:http'
 import { Readable } from 'node:stream'
 
 assert.equal(typeof core, 'object')
-assert.equal(typeof http, 'function')
+assert.equal(typeof createWebhookDispatcher, 'function')
 assert.equal(typeof core.resourceChangeV1DataSchema['~standard'].validate, 'function')
 assert.equal(await import('next/cache.js').then(() => true, () => false), false)
 assert.equal(await import('payload').then(() => true, () => false), false)
@@ -97,7 +97,7 @@ await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
 const address = server.address()
 const producer = createCacheInvalidationProducer({
   source: 'https://catalog.example.com',
-  dispatcher: http({ allowInsecure: true, retries: 0, targets: {
+  dispatcher: createWebhookDispatcher({ allowInsecure: true, retries: 0, targets: {
     generic: { url: `http://127.0.0.1:${address.port}/events`, secret },
   } }),
 })
@@ -105,12 +105,24 @@ const outcome = await producer.emit({ type: 'catalog.product.updated', data: { p
 assert.equal(outcome.status, 'accepted')
 assert.equal(observed, 1)
 await new Promise((resolve, reject) => server.close((error) => error ? reject(error) : resolve()))
-console.log('optional peer isolation and installed generic HTTP flow OK')
+const invalidated = []
+const consumer = createCacheConsumer({
+  schemas: { 'catalog.product.updated': core.resourceChangeV1DataSchema },
+  rules: { 'catalog.product.updated': ({ data }) => [{ layer: 'store', value: data.after.id }] },
+  execute: { store: ({ value }) => { invalidated.push(value) } },
+})
+const consumed = await consumer.consume([
+  { specversion: '1.0', id: 'direct-1', source: 'https://catalog.example.com', type: 'catalog.product.updated',
+    data: { operation: 'update', before: null, after: { id: '7' } } },
+])
+assert.equal(consumed.status, 'ok')
+assert.deepEqual(invalidated, ['7'])
+console.log('optional peer isolation, installed generic HTTP flow and framework-free consumer OK')
 JS
 node minimal-smoke.mjs
 cat > consumer.mts <<'TS'
 import type { CloudEvent, Dispatcher } from '@klnap/cache-invalidation'
-import { http } from '@klnap/cache-invalidation/dispatchers/http'
+import { createWebhookDispatcher } from '@klnap/cache-invalidation/webhooks'
 
 const event: CloudEvent = {
   specversion: '1.0',
@@ -119,7 +131,7 @@ const event: CloudEvent = {
   type: 'com.example.changed.v1',
   data: {},
 }
-const dispatcher: Dispatcher = http({
+const dispatcher: Dispatcher = createWebhookDispatcher({
   targets: { website: { url: 'https://example.test/revalidate', secret: 'whsec_c2VjcmV0' } },
 })
 void event
@@ -152,10 +164,10 @@ import {
   cacheInvalidation,
   deferCacheInvalidationUntilCommit,
 } from '@klnap/cache-invalidation/producers/payload'
-import { http } from '@klnap/cache-invalidation/dispatchers/http'
+import { createWebhookDispatcher } from '@klnap/cache-invalidation/webhooks'
 import type { Plugin } from 'payload'
 
-const dispatcher: Dispatcher = http({
+const dispatcher: Dispatcher = createWebhookDispatcher({
   targets: { website: { url: 'https://example.test/revalidate', secret: 'whsec_c2VjcmV0' } },
 })
 const plugin: Plugin = cacheInvalidation({ source: 'https://cms.example/events', dispatcher })
@@ -169,11 +181,11 @@ import {
   cacheInvalidation,
   deferCacheInvalidationUntilCommit,
 } from '@klnap/cache-invalidation/producers/payload'
-import { http } from '@klnap/cache-invalidation/dispatchers/http'
+import { createWebhookDispatcher } from '@klnap/cache-invalidation/webhooks'
 
 const plugin = cacheInvalidation({
   source: 'https://cms.example/events',
-  dispatcher: http({
+  dispatcher: createWebhookDispatcher({
     targets: { website: { url: 'https://example.test/revalidate', secret: 'whsec_c2VjcmV0' } },
   }),
 })
@@ -223,7 +235,7 @@ const cache = defineCache({
   rules: ({ tags }) => ({ 'payload.collection.pages': [tags.pages] }),
 })
 const handler = createCacheInvalidationHandler({
-  config: cache.config,
+  cache,
   secret: 'whsec_c2VjcmV0',
 })
 void cacheProfile
@@ -242,7 +254,7 @@ const cache = defineCache({
   rules: ({ tags }) => ({ 'payload.collection.pages': [tags.pages] }),
 })
 const handler = createCacheInvalidationHandler({
-  config: cache.config,
+  cache,
   secret: 'whsec_c2VjcmV0',
 })
 assert.equal(typeof handler, 'function')
@@ -298,14 +310,14 @@ import {
   createCacheInvalidationHandler,
   defineCache,
 } from '@klnap/cache-invalidation/consumers/next'
-import { http } from '@klnap/cache-invalidation/dispatchers/http'
+import { createWebhookDispatcher } from '@klnap/cache-invalidation/webhooks'
 import { cacheInvalidation } from '@klnap/cache-invalidation/producers/payload'
 import { resourceChangeV1DataSchema } from '@klnap/cache-invalidation'
 import { sqliteAdapter } from '@payloadcms/db-sqlite'
 import { buildConfig, getPayload } from 'payload'
 
 assert.equal(typeof defineCache, 'function')
-assert.equal(typeof http, 'function')
+assert.equal(typeof createWebhookDispatcher, 'function')
 assert.equal(typeof resourceChangeV1DataSchema['~standard'].validate, 'function')
 
 const secret = `whsec_${Buffer.from('smoke-secret').toString('base64')}`
@@ -320,7 +332,7 @@ const cache = defineCache({
   }),
 })
 const { tags } = cache
-const POST = createCacheInvalidationHandler({ config: cache.config, secret })
+const POST = createCacheInvalidationHandler({ cache, secret })
 assert.equal(typeof POST, 'function')
 assert.equal(tags.page({ locale: 'en', slug: 'about' }), 'en:page:about')
 assert.throws(() => tags.page({ locale: 'en' }), /missing param\(s\): slug/)

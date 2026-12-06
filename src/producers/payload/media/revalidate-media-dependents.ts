@@ -16,29 +16,25 @@ import {
   takePublicBefore,
   toTypedLocale,
 } from '../lifecycle/helpers.js'
-import {
-  normalizeCollectionRevalidation,
-  normalizeGlobalRevalidation,
-  type PayloadCacheInvalidationOptions,
-} from '../revalidation-custom.js'
+import { PluginDiagnosticError, describeError } from '../diagnostics.js'
+import type { EffectiveModel } from '../effective-config.js'
 import { resolveMediaAffectedLocales } from './resolve-media-affected-locales.js'
 import {
   type MediaDependencyFailure,
   resolveMediaDependentChanges,
 } from './resolve-media-dependents.js'
 
-type MediaOptions = {
+export type MediaOptions = {
   source: string
   dataschema?: string
-  pluginExcludeFields?: readonly string[]
-  pluginCollectionExcludeFields?: Readonly<Record<string, readonly string[]>>
-  mediaPluginExcludeFields?: readonly string[]
-  collections?: Readonly<Record<string, true | PayloadCacheInvalidationOptions>>
-  globals?: Readonly<Record<string, true | PayloadCacheInvalidationOptions>>
+  /** The media collection and its combined options. */
+  media: { slug: string; model: EffectiveModel }
+  /** Active dependent models; the only ones that may appear in `affected`. */
+  collections?: Readonly<Record<string, EffectiveModel>>
+  globals?: Readonly<Record<string, EffectiveModel>>
 }
 
-const errorDetail = (error: unknown): string =>
-  error instanceof Error ? error.message : String(error)
+const errorDetail = describeError
 
 const logResolutionFailures = (
   logger: Parameters<typeof revalidationLogError>[0],
@@ -65,9 +61,10 @@ const projectedDependentSnapshot = async (
   operation: RevalidationChange['operation'],
   options: MediaOptions,
 ): Promise<Record<string, unknown>> => {
-  const raw = (type === 'collection' ? options.collections : options.globals)?.[slug] ?? true
   const effective =
-    type === 'collection' ? normalizeCollectionRevalidation(raw) : normalizeGlobalRevalidation(raw)
+    type === 'collection' && slug === options.media.slug
+      ? options.media.model
+      : (type === 'collection' ? options.collections : options.globals)?.[slug]
   const localized = Boolean(req.payload.config.localization)
   return projectPayloadSnapshot(
     {
@@ -79,7 +76,7 @@ const projectedDependentSnapshot = async (
     operation,
     `${type}.${slug}`,
     localized,
-    effective.projection,
+    effective?.projection,
   )
 }
 
@@ -180,10 +177,7 @@ const updateAfterChange = async (
     req,
     mediaId,
     mediaCollectionSlug: collection.slug,
-    mediaSchemaCustom: collection.custom,
-    pluginExcludeFields: options.pluginExcludeFields,
-    pluginCollectionExcludeFields: options.pluginCollectionExcludeFields,
-    mediaPluginExcludeFields: options.mediaPluginExcludeFields,
+    excludeFields: options.media.model.excludeFields,
   })
   if (!affectedLocales.length) {
     revalidationLog.skip(req.payload.logger, subject, 'unchanged')
@@ -205,7 +199,8 @@ const updateAfterChange = async (
   const changes: RevalidationChange[] = []
   for (const locale of affectedLocales) {
     const before = takePublicBefore(req, 'collection', collection.slug, mediaId, locale)
-    if (before === undefined) throw new Error(`Public previous media state unavailable (${locale})`)
+    if (before === undefined)
+      throw new PluginDiagnosticError(`Public previous media state unavailable (${locale})`)
     const after = await readPublishedRepresentation(req, collection.slug, mediaId, locale)
     if (!before && !after) continue
     const projectedBefore = before
@@ -281,11 +276,7 @@ export const createRevalidateMediaDependentsAfterChange =
   }
 
 export const createRevalidateMediaDependentsBeforeDelete =
-  (
-    dispatcher: Dispatcher,
-    source: string,
-    options: MediaOptions = { source },
-  ): CollectionBeforeDeleteHook =>
+  (dispatcher: Dispatcher, options: MediaOptions): CollectionBeforeDeleteHook =>
   async ({ id, req, collection }) => {
     const subject = mediaSubject(id)
     try {
@@ -307,7 +298,7 @@ export const createRevalidateMediaDependentsBeforeDelete =
       for (const locale of locales) {
         const before = takePublicBefore(req, 'collection', collection.slug, id, locale)
         if (before === undefined)
-          throw new Error(`Public previous media state unavailable (${locale})`)
+          throw new PluginDiagnosticError(`Public previous media state unavailable (${locale})`)
         if (!before) continue
         const projectedBefore = await projectedDependentSnapshot(
           req,
@@ -337,7 +328,7 @@ export const createRevalidateMediaDependentsBeforeDelete =
       await dispatchRevalidationChanges({
         req,
         changes,
-        source,
+        source: options.source,
         ...(options.dataschema === undefined ? {} : { dataschema: options.dataschema }),
         logger: req.payload.logger,
         dispatcher,

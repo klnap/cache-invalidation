@@ -1,0 +1,5 @@
+{
+  "extends": "./tsconfig.json",
+  "include": ["tests/types-generated/**/*"],
+  "exclude": ["node_modules", "dist"]
+}

@@ -37,6 +37,7 @@ describe('media-triggered events carry the parent identity', () => {
       mediaSlug: 'media',
       locales: ['en'],
       payload: payload as never,
+      revalidationOptions: { collections: { posts: { excludeFields: [] } } },
       req: {} as never,
     })
 

@@ -52,7 +52,7 @@ describe('resolveMediaAffectedLocales', () => {
   }
 
   const mediaAltExcluded = {
-    mediaSchemaCustom: { cacheInvalidation: { excludeFields: ['alt'] } },
+    excludeFields: ['alt'],
   }
 
   it('returns empty when only excluded name changes', async () => {
@@ -61,7 +61,7 @@ describe('resolveMediaAffectedLocales', () => {
       mediaId: 1,
       doc: { id: 1, name: 'New label', url: '/a.jpg' },
       previousDoc: { id: 1, name: 'Old label', url: '/a.jpg' },
-      mediaSchemaCustom: { cacheInvalidation: { excludeFields: ['name'] } },
+      excludeFields: ['name'],
       req: {
         locale: 'en',
         query: {},
@@ -206,7 +206,7 @@ describe('resolveMediaAffectedLocales', () => {
           url: '/a.jpg',
           alt: { pl: 'old-pl', en: 'en-alt', de: 'de-alt' },
         },
-        mediaSchemaCustom: { cacheInvalidation: { excludeFields: ['alt'] } },
+        excludeFields: ['alt'],
         req: reqPlTab,
       })
 
@@ -237,7 +237,7 @@ describe('resolveMediaAffectedLocales', () => {
           url: '/old.jpg',
           alt: { pl: 'pl', en: 'en', de: 'de' },
         },
-        mediaSchemaCustom: { cacheInvalidation: { excludeFields: ['alt'] } },
+        excludeFields: ['alt'],
         req: reqPlTab,
       })
 
@@ -275,6 +275,11 @@ const testConfig = {
   })),
 }
 
+const activeModels = {
+  collections: { projects: { excludeFields: [] } },
+  globals: Object.fromEntries(testConfig.globals.map(({ slug }) => [slug, { excludeFields: [] }])),
+}
+
 describe('resolveMediaDependentChanges', () => {
   it('threads the hook request through collection and global reads', async () => {
     const req = { context: { transaction: 'current' }, transactionID: 'transaction-1' }
@@ -289,6 +294,7 @@ describe('resolveMediaDependentChanges', () => {
       mediaSlug: 'media',
       req: req as never,
       payload: { find, findGlobal, config: testConfig } as never,
+      revalidationOptions: activeModels,
     })
 
     const collectionReq = find.mock.calls[0]?.[0].req as typeof req
@@ -339,6 +345,7 @@ describe('resolveMediaDependentChanges', () => {
       mediaSlug: 'media',
       req: {} as never,
       payload: { find, findGlobal, config: testConfig } as never,
+      revalidationOptions: activeModels,
     })
 
     expect(find).toHaveBeenCalled()
@@ -375,6 +382,7 @@ describe('resolveMediaDependentChanges', () => {
       mediaSlug: 'media',
       req: {} as never,
       payload: { find: mock(), findGlobal: mock(), config: testConfig } as never,
+      revalidationOptions: activeModels,
     })
 
     expect(resolution).toEqual({ complete: true, changes: [], failures: [] })
@@ -398,6 +406,7 @@ describe('resolveMediaDependentChanges', () => {
       mediaSlug: 'media',
       req: {} as never,
       payload: { find, findGlobal: mock(), config: testConfig } as never,
+      revalidationOptions: activeModels,
     })
 
     expect(changes).toEqual([
@@ -424,6 +433,7 @@ describe('resolveMediaDependentChanges', () => {
       mediaSlug: 'media',
       req: {} as never,
       payload: { find, findGlobal: mock(), config: testConfig } as never,
+      revalidationOptions: activeModels,
     })
 
     const galleryCall = find.mock.calls.find(([args]) => args?.where && 'gallery' in args.where)
@@ -448,6 +458,7 @@ describe('resolveMediaDependentChanges', () => {
       mediaSlug: 'media',
       req: {} as never,
       payload: { find, findGlobal: mock(), config: testConfig } as never,
+      revalidationOptions: activeModels,
     })
 
     expect(changes).toHaveLength(1)
@@ -474,6 +485,7 @@ describe('resolveMediaDependentChanges', () => {
         config: testConfig,
         logger: { error },
       } as never,
+      revalidationOptions: activeModels,
     })
 
     expect(resolution.changes.map((change) => change.doc.id)).toContain('gallery-parent')
@@ -483,6 +495,13 @@ describe('resolveMediaDependentChanges', () => {
     expect(error).not.toHaveBeenCalled()
   })
 })
+
+const mediaOptions = {
+  source: 'https://cms.example/revalidation',
+  media: { slug: 'media', model: { excludeFields: [] } },
+  collections: activeModels.collections,
+  globals: activeModels.globals,
+}
 
 describe('media dependency resolution failures', () => {
   const createRequest = (find: (args: { where?: Record<string, unknown> }) => Promise<unknown>) => {
@@ -534,7 +553,7 @@ describe('media dependency resolution failures', () => {
 
     await createRevalidateMediaDependentsBeforeDelete(
       dispatcher as never,
-      'https://cms.example/revalidation',
+      mediaOptions,
     )({
       id: 5,
       context: {},
@@ -563,7 +582,7 @@ describe('media dependency resolution failures', () => {
       {
         dispatch: mock(() => Promise.resolve({ status: 'accepted' as const, results: [] })),
       } as never,
-      'https://cms.example/revalidation',
+      mediaOptions,
     )({
       id: 5,
       context: {},

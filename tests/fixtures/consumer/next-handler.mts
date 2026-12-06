@@ -1,8 +1,8 @@
 import { createCacheInvalidationHandler } from '@klnap/cache-invalidation/consumers/next'
-import { config, paths, tags } from './next-cache.mjs'
+import { cache, paths, tags } from './next-cache.mjs'
 
 export const POST = createCacheInvalidationHandler({
-  config,
+  cache,
   secret: 'whsec_c2VjcmV0',
   allowedSources: ['https://cms.example.com'],
 })

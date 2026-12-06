@@ -2,9 +2,9 @@
   "entry": [
     "src/core/index.ts",
     "src/producers/payload/index.ts",
+    "src/consumers/index.ts",
     "src/consumers/next/index.ts",
-    "src/dispatchers/index.ts",
-    "src/dispatchers/http/index.ts",
+    "src/webhooks/index.ts",
     "src/**/*.test.ts",
     "tests/**/*.ts"
   ],

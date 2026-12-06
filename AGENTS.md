@@ -1,276 +1,107 @@
 # Engineering instructions
 
-These instructions apply to development of `@klnap/cache-invalidation`.
+These instructions apply to development of `@klnap/cache-invalidation`. Consumer documentation lives in `README.md`; do not restate it here.
 
 ## Product boundaries
 
-This package implements event-driven cache invalidation through independent producers, dispatchers, and consumers.
+Framework-agnostic, standards-based, multi-target event-driven cache invalidation. Event source, transport and cache destination are independent dimensions joined only by CloudEvents.
 
-It is not a cache server, durable queue, event broker, workflow engine, or general-purpose integration platform.
+It is not a cache server, durable queue, event broker, workflow engine or general integration platform. Payload CMS and Next.js are optional adapters; the core stays framework-independent.
 
-Keep the core framework-independent. Payload CMS and Next.js are optional adapters.
+Do not add functionality outside the requested scope. Do not add plugin, adapter, transport or event-type registries, or provider-specific integrations.
 
-Do not add functionality outside the requested scope.
+## Dependency boundaries
 
-## Architecture
-
-Preserve the ports-and-adapters architecture.
-
-| Layer | Responsibilities | Allowed internal dependencies |
+| Layer | Responsibility | May import |
 | --- | --- | --- |
-| `src/core/` | Protocol contracts, generic producer, validation, schemas, errors, outcomes | Core |
-| `src/producers/payload/` | Payload hooks, public snapshots, media dependencies, deferral | Core and Payload producer |
-| `src/dispatchers/http/` | HTTP routing, batching, signing, retries, delivery outcomes | Core and HTTP dispatcher |
-| `src/consumers/http/` | Shared authenticated HTTP receiver and generic consumer | Core and HTTP consumer |
-| `src/consumers/next/` | Cache definitions, planning, native operations, custom execution | Core, HTTP consumer, and Next.js consumer |
+| `src/core/` | Protocol contracts, producer, shared event preparation, validation, errors, outcomes | Core |
+| `src/webhooks/` | Dispatcher (routing, batching, signing, retries) and receiver (authentication modes, ingress) | Core, `src/consumers/types.ts` |
+| `src/consumers/` (not `next/`) | Framework-independent consumer: preparation, rules, operation execution | Core, itself |
+| `src/consumers/next/` | Cache definitions, planning, native operations | Core, generic consumers, webhooks |
+| `src/producers/payload/` | Hooks, effective configuration, routing, public snapshots, media dependencies, deferral | Core, the webhook dispatcher |
 
-Core and generic HTTP modules must not import Payload or Next.js at runtime.
+Core, webhooks and the generic consumer layer must not import Payload or Next.js at runtime. The generic consumer layer must not import webhooks or `consumers/next`. The Next.js consumer must not import Payload. Payload modules must not import Next.js or consumers.
 
-Payload producer modules must not import Next.js or consumer implementations.
+The Payload plugin builds its native dispatcher by reusing `createWebhookDispatcher()`; it never implements a second sender. Media modules may use only the lifecycle helpers barrel and the exclusion helpers from lifecycle code.
 
-Producers depend on the `Dispatcher` contract, not concrete dispatcher implementations.
-
-The Next.js consumer must not depend on Payload runtime modules.
-
-Payload lifecycle modules may depend on media modules. Media modules may use the lifecycle helpers barrel, exclusion helpers, and resource configuration helpers, but must not import unrelated lifecycle internals.
-
-Use `bun run check:boundaries` to verify these constraints.
-
-Prefer explicit dependency ownership, narrow modules, and existing shared contracts.
+`bun run check:boundaries` enforces these rules. Prefer narrow modules and existing shared contracts.
 
 ## Public API
 
-The `package.json` export map and public declarations define the supported API.
+The `package.json` export map and the declarations define the API. There are five entrypoints: root, `/producers/payload`, `/webhooks`, `/consumers`, `/consumers/next`. Internal directories imply no export; do not add entrypoints, deep imports or process-wide registries.
 
-Preserve optional peer dependencies and avoid deep imports.
+Do not reintroduce removed names: `http()`, `/dispatchers*`, `/consumers/http`, `config: cache.config`, Payload `hooks`, `.handler()` factories, fallback dispatchers. `defineCache()` returns a `CacheDefinition`; handlers and consumers take it as `cache`.
 
-Do not export internal helpers, test utilities, planner internals, or process-wide registries.
+Keep runtime dependencies minimal (`@standard-schema/spec`, `standardwebhooks`). Provider SDKs and Valibot are development dependencies only.
 
-The current Next.js API returns `{ config, tags, paths }` from `defineCache()` and creates handlers with `createCacheInvalidationHandler()`.
+Public API changes need contract tests, type tests and README updates.
 
-Do not reintroduce removed aliases, `.handler()` factories, implicit fallback dispatchers, or Orderable-specific integration.
+## Event protocol and identity
 
-Keep runtime dependencies minimal. The built-in Resource Change V1 schema implements Standard Schema directly; Valibot is not a package runtime dependency.
+- CloudEvents 1.0 structured JSON and batches. Event identity is `(source, id)`. Producers generate a new identity per logical event; retries keep it. Never derive identity from mutable content or from unsigned input.
+- Binary `data` and JSON `data` are different values in comparison and de-duplication.
+- One preparation pipeline serves every ingress and direct consumption: normalization of untrusted output, envelope validation, source policy, `(source, id)` de-duplication with conflict detection, then local schemas. Do not validate events separately in an integration.
+- Payload event types are `payload.collection.<slug>` and `payload.global.<slug>`; collections and globals are separate namespaces.
+- Resolve schemas only from trusted local configuration. Never fetch or trust an incoming `dataschema`.
+- A `null` snapshot means genuine public absence, never an unknown acquisition state.
 
-Public API changes require corresponding contract tests and documentation.
+## Security invariants
 
-## Event protocol
-
-Preserve CloudEvents 1.0 structured single-event and batch representations.
-
-Event identity is `(source, id)`.
-
-Producer helpers require a stable absolute source URI and generate a new identity for each logical event.
-
-Transport retries preserve event identity.
-
-Do not infer a business operation's identity from mutable event content.
-
-Keep application event data separate from the generic envelope.
-
-Payload event types use `payload.collection.<slug>` and `payload.global.<slug>`.
-
-Resource Change V1 is a package-provided optional shared contract, not a universal event format.
-
-A null snapshot means genuine public absence, never unknown acquisition state.
-
-Resolve schemas only from trusted local event-type configuration.
-
-Never fetch incoming `dataschema` values or use them as authentication.
-
-Preserve valid extension attributes, binary CloudEvents serialization behavior, and explicit validation failures.
+- Authenticate raw bytes before parsing. Exactly one mode: `{ secret }`, `{ secret, decode }` or `{ adapter }`, enforced in types and at runtime. No unauthenticated mode, auto-detection or fallback between modes.
+- A decoder runs only after verification and cannot change the verified delivery identity or return `unauthorized`.
+- An adapter is trusted application code; its output is untrusted. Check the result shape, copy plain data without running accessors, enforce `maxEvents` and `maxNormalizedBytes`, then validate CloudEvents. A malformed result is a 500, never a success. A timed-out adapter must not later reach the callback or consumer.
+- Native ingress reads structured JSON only (Standard Webhooks does not sign other headers).
+- A consumer applies its own limits to every batch, native included; transport and consumer limits must never relax one another. The batch marker (`markNormalized`, `markPlain`) is set only when handing a batch to a consumer.
+- Library code must not log or return exception messages, secrets, signatures or event bodies. Payload logging uses `describeError` (class and short code) and dispatcher error codes. Do not promise anything about application-owned code.
+- `allowedSources` is policy, not authentication. Routing is not authorization.
+- Bound body size, read time, event count, normalized size, operations, executor and adapter time. Do not follow redirects, weaken HTTPS requirements, or expose signing keys.
 
 ## Payload producer
 
-The producer must compare public, fallback-effective representations.
-
-Use anonymous public reads with Payload access control, hidden fields disabled, depth zero, draft reads disabled, and the appropriate transaction and locale context.
-
-Never substitute privileged hook documents for failed public reads.
-
-Never convert unknown acquisition failures into deletion events.
-
-Preserve the distinction between public changes, draft-only changes, publication, unpublication, and deletion.
-
-Comparison exclusions affect equality only.
-
-Filtering suppresses detected changes. Projection transforms outgoing public snapshots; neither replaces Payload access control.
-
-Preserve identifiers and locale context.
-
-Media discovery is bounded and limited to supported reference structures. Privileged candidate discovery must be followed by anonymous public data acquisition before emitting dependent representations.
-
-Keep partial discovery failures observable without discarding successful results.
-
-Ordinary Payload writes remain fail-open for cache-invalidation failures.
+- Compare public, fallback-effective representations obtained with anonymous access control, hidden fields off, depth zero and drafts off, in the right transaction and locale context. Never substitute privileged hook documents for a failed public read, and never turn an unknown acquisition failure into a deletion event.
+- Preserve the distinction between public changes, draft-only changes, publication, unpublication and deletion. Preserve identifiers and locale.
+- `resolveEffectiveConfig()` is the single source of truth for participating models. Hooks, media discovery and routing validation read it; never re-read `custom.cacheInvalidation` elsewhere. Precedence: `exclude` (absolute) > local `custom` > central options > automatic selection. `excludeFields` lists combine and never replace each other.
+- Automatic selection skips authentication and `payload-` system collections. An excluded model never emits, is never a media dependent and never appears in `affected`. There is no hook-selection option.
+- Comparison exclusions affect equality only. `filter` suppresses detected changes; `projection` shapes outgoing snapshots; neither replaces access control.
+- Media discovery is bounded to supported reference structures. Privileged candidate discovery must be followed by anonymous public reads before emitting dependents. Partial discovery failures stay observable without discarding successful results.
+- Payload writes stay fail-open for invalidation failures.
 
 ## Transaction boundaries
 
-Payload lifecycle hooks are not commit notifications.
+Lifecycle hooks are not commit notifications, and a delay is never evidence of commit. Do not patch transaction methods or take implicit ownership of a transaction. Explicit deferral is tied to the exact request object and is process-local; only an application-owned transaction boundary decides flush or discard. An ambiguous outcome never triggers a speculative flush, discard or mutation replay. Do not claim durable, exactly-once or generic post-commit delivery.
 
-A scheduled delay must never be treated as evidence of database commit.
+## Webhook dispatcher
 
-Do not monkey-patch transaction methods or introduce implicit database-specific transaction ownership.
+Named targets with their own URL and secret. Filters (selectors or synchronous predicates) apply before batching and explicit target selection never bypasses them. A predicate receives a private copy of the event; a throwing or non-boolean predicate is a `FILTER_FAILED` target failure, never a skip. Preserve event and delivery identity across retries, sign the exact body with a fresh timestamp per attempt, keep the overall deadline inclusive of preparation, keep ambiguous outcomes ambiguous, keep no-delivery distinct from accepted delivery, and let one failed target not hide the others.
 
-Explicit deferral is associated with exact request-object identity and remains process-local.
+## Consumers
 
-Preserve its registration, batching, deduplication, flush, discard, and concurrent-call semantics.
-
-Only an application-owned transaction boundary can establish when flush or discard is appropriate.
-
-An ambiguous transaction outcome must not trigger speculative flush, discard, or mutation replay.
-
-A fulfilled transaction method alone must not be presented as universal proof of database commit.
-
-Delivery failure after commit does not roll back business data.
-
-Do not claim durable, exactly-once, or generic post-commit delivery.
-
-## HTTP dispatcher
-
-Require explicitly configured named targets.
-
-Preserve exact source/type filter matching and apply filters before batching.
-
-Explicit target selection must not bypass configured filters.
-
-Keep target configuration instance-scoped.
-
-Preserve event and delivery identities across retries of the same target chunk.
-
-Sign the exact serialized body and refresh the signature timestamp for each attempt.
-
-Never transmit or log signing keys.
-
-Bound event counts, body sizes, attempt timeouts, retry counts, backoff, concurrency, and overall dispatch deadlines.
-
-The overall deadline includes dispatch preparation.
-
-Do not follow redirects automatically or weaken production HTTPS requirements.
-
-Preserve ambiguous outcomes when remote side effects cannot be excluded.
-
-Intentional no-delivery must remain distinguishable from accepted delivery.
-
-One failed destination must not prevent independent destinations from reporting their outcomes.
-
-## HTTP consumers
-
-Authenticate raw request bytes before JSON parsing.
-
-Preserve Standard Webhooks signature and timestamp validation.
-
-Apply request body, read-time, and event-count limits before application effects.
-
-Validate CloudEvents envelopes and locally configured schemas.
-
-Reject conflicting duplicate event identities.
-
-Request-local deduplication is not persistent replay protection.
-
-Source allowlists are not independent sender authentication.
-
-Do not expose incoming event bodies or signing secrets in receiver diagnostics.
-
-Sanitize public error responses.
-
-Preserve framework independence of the shared HTTP receiver.
-
-## Next.js consumer
-
-Keep declaration, planning, and execution responsibilities separate.
-
-Declarative arrays are tag-only. Paths require explicit path descriptors.
-
-Preserve native route scope on uncalled tuple-path helper references.
-
-Retain literal template inference and validate required parameters.
-
-Preserve tag length handling, path safety constraints, and profile conflict detection.
-
-Plan and validate the entire request before cache operations.
-
-Expand Resource Change V1 before/after snapshots independently.
-
-Affected resources use declarative rules only.
-
-Keep programmable resolvers synchronous and side-effect-free.
-
-Custom executors run before dependent native operations.
-
-Preserve per-plan failure isolation, operation budgets, native-operation deduplication, and cooperative cancellation.
-
-Do not deduplicate custom operations unless the public contract explicitly changes.
-
-Use native Next.js cache APIs and profiles.
-
-Do not claim synchronous route regeneration, external CDN invalidation, browser refresh, or cross-instance coordination.
+- Declaration, planning and execution stay separate. Plan and validate the whole request before any cache operation. The Route Handler is the Next.js consumer behind the shared receiver; do not reimplement execution in it.
+- Declarative arrays are tag-only; paths need explicit path descriptors. Keep literal template inference, required-parameter validation, path safety, tag length handling and profile conflict detection. Expand Resource Change V1 snapshots independently; affected resources use declarative rules only. Programmable rules are synchronous and side-effect-free.
+- Operations for one event run in order; a failure skips the rest of that event, is reported honestly and is not rolled back. Custom executors run before dependent native operations. Never de-duplicate custom operations. Keep operation budgets and cooperative cancellation.
+- Use native Next.js cache APIs only; they run inside a Next.js application. Do not claim synchronous regeneration, CDN or browser invalidation, or cross-instance coordination.
 
 ## Verification
 
-Use Bun and the repository's existing scripts.
+Use Bun and the repository scripts.
 
 | Command | Purpose |
 | --- | --- |
-| `bun run format` | Check formatting |
-| `bun run lint` | Lint source |
-| `bun run typecheck` | Build and check TypeScript contracts |
-| `bun run knip` | Check dependencies and unused code |
-| `bun run check:boundaries` | Enforce architecture boundaries |
-| `bun run test` | Run source, unit, contract, and documentation tests |
-| `bun run test:integration` | Run Payload integration tests |
-| `bun run test:integration:postgres` | Run PostgreSQL transaction and localization tests |
-| `bun run build` | Build distribution files |
-| `bun run verify:package` | Validate package metadata and published type contracts |
-| `bun run test:consumer-smoke` | Verify packed-package consumer behavior |
-| `bun run check` | Run the combined package verification suite |
+| `bun run check` | Format, lint, typecheck (including type tests), knip, boundaries, tests, package verification |
+| `bun run test` | Source, unit, contract and documentation-link tests |
+| `bun run test:integration` | Real Payload (SQLite), including multi-target routing against real receivers |
+| `bun run test:integration:postgres` | PostgreSQL transaction and localization tests (needs `CACHE_INVALIDATION_POSTGRES_URL`, disposable database) |
+| `bun run test:consumer-smoke` | Packed-package install, optional-peer isolation and a production Next.js build |
+| `bun run performance:api`, `performance:receiver`, `performance:http`, `performance:baseline` | Benchmarks |
 
-Use focused tests for the changed behavior before broader verification.
+Use focused tests first. Protect existing regression tests; never weaken an assertion to pass. Use disposable databases and task-owned fixtures, and never run destructive operations against real data. Distinguish source tests from packed-package and production-runtime verification, and never report a check as passed unless it completed.
 
-Protect existing regression tests. Do not weaken assertions to make a failing implementation pass.
-
-Use disposable databases and task-owned fixtures for integration tests.
-
-Never run destructive database or fixture operations against production data.
-
-Distinguish source-level tests from packed-package tests and production-runtime verification.
-
-Do not report a verification as passed unless it actually completed successfully.
-
-Preserve the exact artifact verification boundary when making packaging changes.
+Provider adapter examples in the README are tested with signatures from the providers' official SDKs (`tests/fixtures/providers`). Change the example and its fixture together.
 
 ## Examples and performance
 
-The `example/` applications exercise the public package API.
-
-Follow their nested Next.js agent instructions when editing them.
-
-Do not replace real integration scenarios with mocks merely to obtain passing checks.
-
-Performance measurements must identify their workload, timing boundary, environment, sample count, and available artifact provenance.
-
-Do not attribute candidate measurements to a published package without evidence.
-
-Do not combine unrelated mutation, HTTP delivery, and cache regeneration measurements into a fabricated end-to-end result.
-
-Preserve enough methodology and provenance to interpret reported measurements, and report limitations of sampled memory and bounded benchmark workloads.
+`example/` exercises the public API; follow its nested `AGENTS.md` files. Do not replace real integration scenarios with mocks to obtain a pass. A measurement must state its workload, timing boundary, environment, sample count and provenance; do not attribute a candidate's numbers to a published package or add unrelated workloads into one end-to-end figure.
 
 ## Documentation
 
-`README.md` is the canonical consumer documentation.
-
-`PERFORMANCE.md` contains measurements, methodology, provenance, and reproduction instructions.
-
-`SECURITY.md` contains the vulnerability-reporting policy.
-
-`CHANGELOG.md` preserves release history.
-
-`example/README.md` contains playground instructions.
-
-Keep package documentation aligned with actual source, declarations, tests, and packaged files.
-
-Do not add duplicate integration guides, historical architecture specifications, or migration documents without an explicit requirement.
-
-Use practical examples based on the actual public API.
-
-Never document unsupported features or unverified guarantees.
+`README.md` is the single consumer document. `PERFORMANCE.md` holds measurements and methodology, `SECURITY.md` the reporting policy, `CHANGELOG.md` the release history (generated from changesets in `.changeset/`), `example/README.md` the playground instructions. Do not add guides, ADRs, migration documents or documentation directories. Document only what exists and is verified; keep examples aligned with the declarations and tests.

@@ -26,7 +26,9 @@ Remove real credentials, signing secrets, production event data, and unrelated p
 
 Relevant security concerns include:
 
-- Signature verification and authentication bypass.
+- Signature verification and authentication bypass, including fallback between authentication modes.
+- Validation bypass through custom adapter or decoder output, and limit bypass through normalized events.
+- Routing that delivers events to an unintended target, or that re-enables an excluded model.
 - Event envelope or schema validation bypass.
 - Public snapshot access-control violations.
 - Exposure of signing secrets or protected data.
@@ -34,5 +36,8 @@ Relevant security concerns include:
 - Unsafe cache template rendering.
 - Framework dependency boundary violations.
 - Release artifact and supply-chain integrity.
+- Insecure guidance in the official documentation: an example that authenticates incorrectly, trusts unsigned input or leaks sensitive data is a defect of this project, not only of the reader's application. Report it the same way.
 
-See [Security and trust](README.md#security-and-trust) and [Reliability boundaries](README.md#reliability-boundaries) for the package's security model and application responsibilities.
+Your own webhook adapters are application code, so the correctness of their authentication is your responsibility. The library's validation of what they return, and the adapters printed in the documentation, are in scope; see the [trust boundary](README.md#trust-boundary).
+
+See [Security and reliability](README.md#security-and-reliability) for the package's security model and application responsibilities.

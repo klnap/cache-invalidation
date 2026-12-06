@@ -5,13 +5,9 @@ import type {
 } from 'payload'
 
 import type { Dispatcher } from '../../../core/types.js'
-import { resolveExcludeFields } from '../exclude-fields.js'
+import type { EffectiveModel } from '../effective-config.js'
 import { isLocaleRestoreReq } from '../publish-all/restore-guard.js'
-import type { PayloadCacheInvalidationOptions } from '../revalidation-custom.js'
-import {
-  normalizeCollectionRevalidation,
-  normalizeGlobalRevalidation,
-} from '../revalidation-custom.js'
+import { PluginDiagnosticError, describeError } from '../diagnostics.js'
 import { dispatchRevalidationChanges } from './deferred.js'
 import { docsContentEqual } from './doc-content.js'
 import { getOperation, isDraftSave, listLocales } from './helpers.js'
@@ -34,18 +30,17 @@ import type { RevalidateArgs, RevalidationChange } from './types.js'
 export type RevalidationHookOptions = {
   source: string
   dataschema?: string
-  pluginExcludeFields?: readonly string[]
-  pluginCollectionExcludeFields?: Readonly<Record<string, readonly string[]>>
-  pluginGlobalExcludeFields?: Readonly<Record<string, readonly string[]>>
-  collections?: Readonly<Record<string, true | PayloadCacheInvalidationOptions>>
-  globals?: Readonly<Record<string, true | PayloadCacheInvalidationOptions>>
+  /** Active models with every configuration layer already combined. */
+  collections?: Readonly<Record<string, EffectiveModel>>
+  globals?: Readonly<Record<string, EffectiveModel>>
 }
 
-const optionsFor = (args: RevalidateArgs, options: RevalidationHookOptions) => {
+const NO_OPTIONS: EffectiveModel = { excludeFields: [] }
+
+const optionsFor = (args: RevalidateArgs, options: RevalidationHookOptions): EffectiveModel => {
   const collection = 'collection' in args
   const slug = collection ? args.collection.slug : args.global.slug
-  const raw = (collection ? options.collections : options.globals)?.[slug] ?? true
-  return collection ? normalizeCollectionRevalidation(raw) : normalizeGlobalRevalidation(raw)
+  return (collection ? options.collections : options.globals)?.[slug] ?? NO_OPTIONS
 }
 
 const resourceType = (args: RevalidateArgs): 'collection' | 'global' =>
@@ -73,7 +68,7 @@ const project = (
   args: RevalidateArgs,
   locale: string,
   operation: RevalidationChange['operation'],
-  options: PayloadCacheInvalidationOptions,
+  options: EffectiveModel,
 ): PublicSnapshot => {
   return projectPayloadSnapshot(
     data,
@@ -91,15 +86,6 @@ const previousSnapshot = (
 ): PublicSnapshot | null | undefined =>
   takePublicBefore(args.req, resourceType(args), resourceSlug(args), resourceId(args), locale)
 
-const compareOptions = (args: RevalidateArgs, options: RevalidationHookOptions) => {
-  const meta = optionsFor(args, options)
-  return resolveExcludeFields({
-    schemaCustom: 'collection' in args ? args.collection.custom : args.global.custom,
-    pluginExcludeFields:
-      meta.excludeFields !== undefined ? meta.excludeFields : options.pluginExcludeFields,
-  })
-}
-
 const run = async (
   args: RevalidateArgs,
   dispatcher: Dispatcher,
@@ -111,18 +97,19 @@ const run = async (
   if (isLocaleRestoreReq(req) || isDraftSave(req)) return
 
   const effective = optionsFor(args, hookOptions)
-  if (!effective.enabled) return
   const type = resourceType(args)
   const slug = resourceSlug(args)
   const locales = listLocales(req)
-  const excludeFields = compareOptions(args, hookOptions)
+  const excludeFields = effective.excludeFields
   const changes: RevalidationChange[] = []
   const seen = new Set<string>()
 
   for (const locale of locales) {
     const beforeValue = operation === 'create' ? null : previousSnapshot(args, locale)
     if (operation !== 'create' && beforeValue === undefined) {
-      throw new Error(`Public previous state unavailable for ${type}.${slug} (${locale})`)
+      throw new PluginDiagnosticError(
+        `Public previous state unavailable for ${type}.${slug} (${locale})`,
+      )
     }
     const before = beforeValue ? addRepresentationFields(beforeValue, args, locale) : null
     const afterRead = operation === 'delete' ? null : await readPublicSnapshot(args, locale)
@@ -184,11 +171,7 @@ export const runRevalidationHookFailOpen = async (
   try {
     await run(args, dispatcher, options)
   } catch (error) {
-    revalidationLogError(
-      args.req.payload.logger,
-      error instanceof Error ? error.message : String(error),
-      'build',
-    )
+    revalidationLogError(args.req.payload.logger, describeError(error), 'build')
   } finally {
     clearPublicBefore(
       args.req,

@@ -4,25 +4,31 @@ Measured workloads for `@klnap/cache-invalidation`.
 
 These results describe specific local test environments and workloads. They are not service-level guarantees.
 
-## Measurement provenance
+## Current results: 0.5.0 compared with 0.4.3
 
-The benchmark measurements summarized here were recorded on December 2, 2026, before the published `0.4.0` baseline was established.
+A controlled comparison of the receiver paths changed by 0.5.0 against the `0.4.3` source tree. These numbers are not comparable with the [historical measurements](#historical-measurements) below.
 
-The source evidence files were committed in this Git revision:
+Environment: Intel Core i3-10105 with eight exposed logical CPUs, WSL2 Linux 6.18, Bun 1.4.5, one host.
 
-```text
-02e1bef79e42d4b6186a73b80fa65d827c88d87b
-```
+Method: the trees run alternately (six alternating pairs, the order swapped between rounds), `bun run performance:api` in each checkout, per-run medians of 30 samples × 200 operations. The host was not isolated, so single runs vary widely (for example 31–54 µs/op for the same code); compare the median of the run medians, not single runs. To reproduce, check out both versions and alternate `bun run performance:api` (and `bun run performance:receiver`, an isolated 4,000-request loop) between them.
 
-Those files remain accessible through Git history, but are no longer present in the current repository tree. The package manifest at that commit identifies version `0.2.0`.
+| Workload | 0.4.3 | 0.5.0 | Per-run medians, µs/op (0.4.3 / 0.5.0) |
+| --- | ---: | ---: | --- |
+| Native receiver with callback (generic handler) | 33.5 | 34.2 | 34.1 32.5 33.9 30.2 36.2 33.0 / 33.7 32.4 32.3 34.8 39.7 37.1 |
+| Native receiver with callback, isolated loop (three pairs) | 27.2–27.5 | 26.9–30.1 | n/a |
+| Next.js handler, unmatched event | 35.4 | 38.7 | 34.5 47.8 36.0 36.2 33.2 34.7 / 45.5 37.9 38.5 38.9 42.7 37.8 |
 
-This evidence-storage commit does not establish the exact source revision used for every individual measurement.
+The callback path is within run-to-run noise of 0.4.3. The Next.js handler is about 9% slower (about 3 µs absolute): it now runs through the shared receiver, the common preparation step and the operation runner, and a validated batch is marked so the consumer does not copy it again.
 
-The production Next.js benchmark records a packed candidate identified as `0.2.0`. Its recorded artifact hashes do not match the published `0.4.0` archive.
+The first comparison found real regressions, and three causes were fixed before the final numbers:
 
-None of the timing summaries can be attributed to the exact published `0.4.0` archive.
+- De-duplication canonicalized every event; it now canonicalizes only when two events share `(source, id)`, as 0.4.3 did.
+- Marking a batch as already validated (a frozen array in a `WeakMap`) cost several microseconds on a path that never reads the marker. It is now set only when the batch is handed to a consumer.
+- Re-validating native batches inside a consumer (needed so the consumer's own size limit applies) copied every event and raised the Next.js path by about 48%. Native batches are plain parsed JSON, so the consumer now measures their size without copying them, and skips even that when the body size already proves the batch is within its limit (normalized size is at most four times the body size).
 
-The results remain useful as historical measurements of the tested architecture and workloads.
+No further optimization was attempted.
+
+Limitations: the host was shared and not isolated, there are six pairs of runs per workload, and only the receiver and Next.js handler paths were compared. Adapter and decoder paths have no 0.4.3 counterpart and were not measured, so their cost is unknown. Payload, PostgreSQL and signed delivery over HTTP were not re-measured for 0.5.0.
 
 ## Measurement boundaries
 
@@ -37,7 +43,19 @@ The package has several independent performance boundaries:
 
 The workloads were measured separately. Do not add their medians together to construct an end-to-end latency claim.
 
-## Environment
+## Historical measurements
+
+These measurements were recorded on December 2, 2026, before the published `0.4.0` baseline existed. They describe the tested architecture and workloads, not a specific published artifact.
+
+The evidence files were committed in this revision and remain available through Git history, but are no longer in the current tree:
+
+```text
+02e1bef79e42d4b6186a73b80fa65d827c88d87b
+```
+
+The package manifest at that commit identifies version `0.2.0`, and the production Next.js benchmark records a packed candidate identified as `0.2.0` whose artifact hashes do not match the published `0.4.0` archive. The commit does not establish the exact source revision of every individual measurement, so none of these timings can be attributed to an exact published artifact.
+
+### Environment
 
 The principal API and PostgreSQL measurements used:
 
@@ -59,9 +77,9 @@ The benchmark environment is not a statement of the package's current compatibil
 
 See the [README](README.md#compatibility) for supported versions.
 
-## Payload and PostgreSQL
+### Payload and PostgreSQL
 
-### Mutation latency
+#### Mutation latency
 
 The December 2, 2026 RTT experiment compared native Payload mutations with mutations using the configured cache-invalidation producer.
 
@@ -91,7 +109,7 @@ The proxy delays socket stream reads in each direction and preserves backpressur
 
 Each latency point is a separate bounded experiment.
 
-### Database query overhead
+#### Database query overhead
 
 The measured native mutation executed 10 SQL statements. The configured mutation executed 12.
 
@@ -118,7 +136,7 @@ Separate per-variant CPU and connection-pool wait measurements were not collecte
 
 The two-statement difference describes this specific fixture. Localized and media-dependent workloads can perform additional reads.
 
-### Concurrent mutations
+#### Concurrent mutations
 
 A separate experiment used 12 concurrent updates to independent documents.
 
@@ -142,7 +160,7 @@ Process CPU and cumulative connection wait have different timing boundaries.
 
 This is one bounded run, not a pool-capacity benchmark, saturation study, or pool-sizing recommendation.
 
-### PostgreSQL workload memory
+#### PostgreSQL workload memory
 
 Across the four RTT cases, sampled increases were:
 
@@ -176,7 +194,7 @@ The final post-GC values differed from the first by:
 
 These are sampled process measurements, not exact peaks or proof of leak-free behavior.
 
-## Framework-independent API
+### Framework-independent API
 
 The in-process comparison used 500 warmups and 30 measured samples of 200 sequential operations per variant, with alternating order.
 
@@ -193,7 +211,7 @@ The two receiver variants process the same signed event in-process. They do not 
 
 The Next.js event has no matching rule and does not invoke native cache APIs.
 
-### In-process memory
+#### In-process memory
 
 The historical run measured ten batches of 100 producer emits and 100 generic handler calls.
 
@@ -215,7 +233,7 @@ RSS fell from approximately 59.8 to 55.3 MiB after four batches and remained nea
 
 These sparse samples do not establish memory behavior for network, Payload, or long-running production workloads.
 
-## Signed HTTP delivery
+### Signed HTTP delivery
 
 The local HTTP workload used real loopback receivers with Standard Webhooks verification, CloudEvents parsing, and a small application callback.
 
@@ -238,7 +256,7 @@ Throughput is measured in dispatch operations, not individual events.
 
 Across the workloads, receivers recorded 865 HTTP requests and 6,625 events, including warmups.
 
-### HTTP workload memory
+#### HTTP workload memory
 
 | Metric | Sampled increase |
 | --- | ---: |
@@ -252,7 +270,7 @@ External memory increased from 2.03 to 2.28 MiB, while RSS fluctuated.
 
 This bounded same-process workload does not establish long-running service behavior or prove a memory leak.
 
-## Production Next.js cache invalidation
+### Production Next.js cache invalidation
 
 The production fixture used a packed candidate package and a production Next.js build.
 
@@ -288,7 +306,7 @@ The complete measured cycle achieved 87.3 cycles/s.
 
 These figures show variation between individual runs. The component medians are not additive guarantees.
 
-### Production fixture memory
+#### Production fixture memory
 
 Sampled driver-process increases:
 
@@ -302,7 +320,7 @@ These are observations of a bounded production fixture, not a general deployment
 
 The packed-candidate measurements are not attributable to the published `0.4.0` artifact.
 
-## Isolated microbenchmarks
+### Isolated microbenchmarks
 
 The isolated baseline used Bun 1.4.4 on Linux x64 with eight exposed logical CPUs.
 
@@ -320,7 +338,7 @@ Each case included 100 warmups and 100 rounds of 100 operations against syntheti
 
 These function-level measurements exclude complete Payload requests, real HTTP connections, and cache regeneration.
 
-## Earlier historical PostgreSQL measurements
+### Earlier historical PostgreSQL measurements
 
 An earlier candidate report recorded:
 
@@ -350,8 +368,11 @@ The npm distribution does not include benchmark scripts or raw measurement data.
 ```sh
 bun run performance:baseline
 bun run performance:api
+bun run performance:receiver
 bun run performance:http
 ```
+
+To compare two versions, check out both and alternate the same command between them; single runs on a shared host vary widely.
 
 The HTTP runner creates and closes its loopback receivers.
 
@@ -439,5 +460,3 @@ The historical production verification record covers automatic pre-commit race r
 These checks establish behavior under the exercised fixtures. They do not establish production latency guarantees, geographically remote database performance, or multi-instance coordination.
 
 No complete raw performance dataset for the exact published `0.4.0` artifact is available or established by the retained history.
-
---- END PERFORMANCE.md ---

@@ -34,21 +34,17 @@
       "types": "./dist/producers/payload/index.d.ts",
       "default": "./dist/producers/payload/index.js"
     },
+    "./webhooks": {
+      "types": "./dist/webhooks/index.d.ts",
+      "default": "./dist/webhooks/index.js"
+    },
+    "./consumers": {
+      "types": "./dist/consumers/index.d.ts",
+      "default": "./dist/consumers/index.js"
+    },
     "./consumers/next": {
       "types": "./dist/consumers/next/index.d.ts",
       "default": "./dist/consumers/next/index.js"
-    },
-    "./consumers/http": {
-      "types": "./dist/consumers/http/index.d.ts",
-      "default": "./dist/consumers/http/index.js"
-    },
-    "./dispatchers": {
-      "types": "./dist/dispatchers/index.d.ts",
-      "default": "./dist/dispatchers/index.js"
-    },
-    "./dispatchers/http": {
-      "types": "./dist/dispatchers/http/index.d.ts",
-      "default": "./dist/dispatchers/http/index.js"
     }
   },
   "files": [
@@ -66,13 +62,14 @@
     "db:down": "bun run scripts/dev.ts db-down",
     "preview:production": "bun run scripts/preview.ts",
     "build": "bun run scripts/build.ts",
-    "typecheck": "bun run build && tsc -p tsconfig.json && tsc -p tsconfig.types.json",
+    "typecheck": "bun run build && tsc -p tsconfig.json && tsc -p tsconfig.types.json && tsc -p tsconfig.types-generated.json",
     "test": "bun test src tests/unit tests/contract tests/docs",
-    "test:integration": "bun test --timeout=30000 tests/integration/payload-producer.int.test.ts tests/integration/media-dependents.int.test.ts",
+    "test:integration": "bun test --timeout=30000 tests/integration/payload-producer.int.test.ts tests/integration/media-dependents.int.test.ts tests/integration/multi-target-routing.int.test.ts tests/integration/shared-collection-routing.int.test.ts tests/integration/exclusions.int.test.ts",
     "test:integration:postgres": "bun test --timeout=30000 tests/integration/transaction-postgres.int.test.ts tests/integration/localization-postgres.int.test.ts",
     "test:consumer-smoke": "bun run build && scripts/consumer-smoke.sh",
     "performance:baseline": "bun run scripts/performance-baseline.ts",
     "performance:api": "bun run scripts/performance-api.ts",
+    "performance:receiver": "bun run scripts/performance-receiver.ts .",
     "performance:http": "bun run scripts/performance-http.ts",
     "performance:postgres-rtt": "bun run scripts/performance-postgres-rtt.ts",
     "format": "biome format .",
@@ -106,8 +103,10 @@
     "@arethetypeswrong/cli": "0.18.5",
     "@biomejs/biome": "2.6.8",
     "@changesets/cli": "3.0.3",
+    "@contentful/node-apps-toolkit": "4.1.0",
     "@payloadcms/db-postgres": "3.94.1",
     "@payloadcms/db-sqlite": "3.94.1",
+    "@sanity/webhook": "4.0.4",
     "@swc/core": "1.16.22",
     "@types/bun": "1.4.5",
     "@types/node": "22.19.3",

@@ -1,5 +1,6 @@
 import type { Payload, PayloadRequest } from 'payload'
 
+import { PluginDiagnosticError } from '../diagnostics.js'
 import {
   hasLocaleData,
   nestedReadRequest,
@@ -11,6 +12,7 @@ import {
   discoverMediaReferences,
   type GlobalMediaRef,
   getAtPath,
+  type MediaReferenceOptions,
   mediaIdsEqual,
   resolveMediaId,
 } from './media-references.js'
@@ -22,14 +24,7 @@ type ResolveArgs = {
   req: PayloadRequest
   locales: string[]
   operation?: RevalidationChange['operation']
-  revalidationOptions?: {
-    collections?: Readonly<
-      Record<string, true | import('../revalidation-custom.js').PayloadCacheInvalidationOptions>
-    >
-    globals?: Readonly<
-      Record<string, true | import('../revalidation-custom.js').PayloadCacheInvalidationOptions>
-    >
-  }
+  revalidationOptions?: MediaReferenceOptions
 }
 
 export type MediaDependencyFailure = {
@@ -124,7 +119,9 @@ export const resolveCollectionDependents = async ({
           (typeof lastId !== 'string' && typeof lastId !== 'number') ||
           (cursor !== undefined && (typeof lastId !== typeof cursor || lastId <= cursor))
         ) {
-          throw new Error(`Payload dependency pagination did not advance for ${ref.slug}`)
+          throw new PluginDiagnosticError(
+            `Payload dependency pagination did not advance for ${ref.slug}`,
+          )
         }
         cursor = lastId
       }

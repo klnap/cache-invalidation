@@ -2,7 +2,7 @@ import { Webhook } from 'standardwebhooks'
 import { serializeCloudEvent } from '../src/core/cloudevents.js'
 import { createCacheInvalidationProducer } from '../src/core/producer.js'
 import type { Dispatcher } from '../src/core/types.js'
-import { createWebhookHandler } from '../src/consumers/http/index.js'
+import { createWebhookHandler } from '../src/webhooks/index.js'
 import { createCacheInvalidationHandler, defineCache } from '../src/consumers/next/index.js'
 
 const source = 'https://benchmarks.example/source'
@@ -101,7 +101,7 @@ const nextCache = defineCache({
   tags: { benchmark: 'benchmark' },
   rules: ({ tags }) => ({ 'benchmark.configured': [tags.benchmark] }),
 })
-const nextHandler = createCacheInvalidationHandler({ config: nextCache.config, secret })
+const nextHandler = createCacheInvalidationHandler({ cache: nextCache, secret })
 const makeRequest = () =>
   new Request('http://localhost/events', {
     method: 'POST',

@@ -16,5 +16,5 @@
     "types": ["bun"]
   },
   "include": ["src/**/*", "tests/**/*"],
-  "exclude": ["node_modules", "dist", "tests/types/**/*"]
+  "exclude": ["node_modules", "dist", "tests/types/**/*", "tests/types-generated/**/*"]
 }
