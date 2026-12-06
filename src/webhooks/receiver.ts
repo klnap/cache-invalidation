@@ -328,8 +328,7 @@ export const receiveWebhook = async (
     const body = await readRawBody(request, config.maxBodyBytes, config.bodyTimeoutMs)
     const limits = { maxEvents: config.maxEvents, maxNormalizedBytes: config.maxNormalizedBytes }
     let events: CloudEvent[]
-    // Native bodies are bounded by maxBodyBytes; adapter output by maxNormalizedBytes.
-    let appliedBytes = config.maxBodyBytes
+    let appliedBytes: number | undefined
     if (config.adapter) {
       const output = readExtensionResult(
         await runExtension(
@@ -375,7 +374,11 @@ export const receiveWebhook = async (
 
     if (prepare === 'none') {
       // Only a consumer reads this marker; the callback path skips its cost.
-      markNormalized(events, { maxEvents: config.maxEvents, maxNormalizedBytes: appliedBytes })
+      // Native batches are not marked: their size is only bounded in raw bytes, so a consumer
+      // re-normalizes them under its own, possibly stricter, limits.
+      if (appliedBytes !== undefined) {
+        markNormalized(events, { maxEvents: config.maxEvents, maxNormalizedBytes: appliedBytes })
+      }
       return { ok: true, value: { requestId, webhookId, events, ignoredEventIds: [] } }
     }
     const prepared = await prepareEvents(

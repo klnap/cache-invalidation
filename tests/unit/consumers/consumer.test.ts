@@ -221,4 +221,38 @@ describe('createCacheConsumer', () => {
     expect(response.status).toBe(413)
     expect(redis).not.toHaveBeenCalled()
   })
+
+  it('applies the consumer normalized-size limit to native batches too', async () => {
+    const secret = `whsec_${Buffer.from('native size').toString('base64')}`
+    const redis = mock(async () => {})
+    const consumer = createCacheConsumer({
+      schemas: {},
+      maxNormalizedBytes: 1000,
+      rules: {},
+      execute: { redis },
+    })
+    const payload = JSON.stringify(event('1', { zeros: new Array(300).fill(0) }, 'x.y'))
+    const timestamp = new Date()
+    const response = await createWebhookHandler({ secret, consumer })(
+      new Request('https://receiver.test', {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/cloudevents+json',
+          'webhook-id': 'm1',
+          'webhook-timestamp': String(Math.floor(timestamp.getTime() / 1000)),
+          'webhook-signature': new Webhook(secret).sign('m1', timestamp, payload),
+        },
+        body: payload,
+      }),
+    )
+    expect(response.status).toBe(413)
+  })
+
+  it('rejects deeply nested duplicate events instead of overflowing the stack', async () => {
+    const deep = (n: number): unknown => (n === 0 ? 1 : { a: deep(n - 1) })
+    const consumer = createCacheConsumer({ schemas: {}, rules: {}, execute: {} })
+    await expect(
+      consumer.consume([event('1', deep(200), 'x.y'), event('1', deep(200), 'x.y')]),
+    ).rejects.toThrow()
+  })
 })

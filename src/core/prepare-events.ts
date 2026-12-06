@@ -3,12 +3,15 @@ import { CacheForbiddenError, CacheSchemaError, CacheSourceError } from './error
 import { copyJsonValue } from './json-value.js'
 import { validateStandardSchema, type StandardSchemaMap } from './standard-schema.js'
 
-const json = (value: unknown): string => {
-  if (Array.isArray(value)) return `[${value.map(json).join(',')}]`
+const MAX_CANONICAL_DEPTH = 64
+
+const json = (value: unknown, depth = 0): string => {
+  if (depth > MAX_CANONICAL_DEPTH) throw new CacheSchemaError('Event data is nested too deeply')
+  if (Array.isArray(value)) return `[${value.map((item) => json(item, depth + 1)).join(',')}]`
   if (typeof value === 'object' && value !== null) {
     return `{${Object.keys(value)
       .sort()
-      .map((key) => `${JSON.stringify(key)}:${json(Reflect.get(value, key))}`)
+      .map((key) => `${JSON.stringify(key)}:${json(Reflect.get(value, key), depth + 1)}`)
       .join(',')}}`
   }
   return JSON.stringify(value)

@@ -14,7 +14,7 @@ const record = (level: string) => (entry: Record<string, unknown>, message: stri
 }
 
 const handler = createCacheInvalidationHandler({
-  config: cache.config,
+  cache,
   secret: process.env.CACHE_INVALIDATION_SECRET!,
   allowedSources: ['https://cache-invalidation-playground.local/payload'],
   logger: {
