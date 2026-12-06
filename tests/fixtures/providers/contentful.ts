@@ -22,6 +22,13 @@ const OPERATIONS: Record<string, 'publish' | 'unpublish' | 'delete'> = {
   'ContentManagement.Entry.delete': 'delete',
 }
 
+/**
+ * The headers the SDK treats as signed. It splits the list on ',' and matches names exactly as
+ * written, so trimming or lower-casing entries would call a header signed that it ignores.
+ */
+export const signedHeaderNames = (list: string | null): ReadonlySet<string> =>
+  new Set((list ?? '').trim().split(','))
+
 export type ContentfulAdapterOptions = {
   secret: string
   spaceId: string
@@ -36,7 +43,7 @@ export const createContentfulAdapter = (options: ContentfulAdapterOptions): Webh
   return ({ method, url, headers, rawBody }) => {
     let body: string
     try {
-      body = new TextDecoder('utf-8', { fatal: true }).decode(rawBody)
+      body = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(rawBody)
     } catch {
       return { ok: false, reason: 'unauthorized' }
     }
@@ -47,12 +54,7 @@ export const createContentfulAdapter = (options: ContentfulAdapterOptions): Webh
       return { ok: false, reason: 'unauthorized' }
     }
 
-    const signed = new Set(
-      (headers.get('x-contentful-signed-headers') ?? '')
-        .split(',')
-        .map((name) => name.trim().toLowerCase()),
-    )
-    // Only headers named in x-contentful-signed-headers are covered by the signature.
+    const signed = signedHeaderNames(headers.get('x-contentful-signed-headers'))
     if (!signed.has('x-contentful-topic')) return { ok: false, reason: 'unauthorized' }
 
     const target = new URL(url)

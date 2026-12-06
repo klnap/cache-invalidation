@@ -8,7 +8,7 @@ Framework-agnostic, standards-based, multi-target event-driven cache invalidatio
 
 - **One event contract.** Every producer emits [CloudEvents 1.0](https://cloudevents.io/); every consumer reads them. Producers never name cache tags, and consumers never depend on how an event travelled.
 - **Payload CMS producer.** Detects public content changes (drafts, publication, localization, media dependencies) and routes each model to the applications that need it.
-- **Signed webhooks.** A dispatcher sends [Standard Webhooks](https://www.standardwebhooks.com/); a receiver authenticates native requests itself, or delegates to a decoder or an application-owned adapter for other providers such as Sanity and Contentful.
+- **Signed webhooks.** A dispatcher sends [Standard Webhooks](https://www.standardwebhooks.com/); a receiver authenticates Standard Webhooks requests itself (a decoder then only converts a custom JSON payload into CloudEvents), and hands requests from other providers, such as Sanity and Contentful, to an application-owned adapter that authenticates them.
 - **Consumers.** A type-safe Next.js consumer (tags, paths, profiles), and a framework-independent consumer with your own executors. Both accept events over HTTP or directly.
 
 The package does not provide a cache store, durable message queue, event broker, or workflow engine.
@@ -350,7 +350,7 @@ export const plugin = cacheInvalidation({
 
 ### Model selection and exclusion
 
-Collections and globals are opt-in. Nothing is selected unless you select it.
+Collections and globals are opt-in: nothing emits ordinary change events unless you select it. The upload collection is the one exception. Unless it is excluded, disabled or `media: false` is set, it takes part through automatic [media dependency handling](#media-dependencies) even when you did not select it; that path reports a changed file together with the models you did enable that use it.
 
 ```ts
 cacheInvalidation({
@@ -1935,7 +1935,7 @@ createCacheInvalidationHandler({ cache, adapter })        // application-owned a
 | `maxBodyBytes` | 256 KiB | Integer from 1 to 16 MiB in bytes |
 | `bodyTimeoutMs` | 15,000 | Integer from 1 to 60,000 |
 | `maxEvents` | 100 | Integer from 1 to 1,000 |
-| `maxNormalizedBytes` | `maxBodyBytes` | Decoder and adapter output only |
+| `maxNormalizedBytes` | 256 KiB for the consumer; `maxBodyBytes` for the receiver | One value, passed to both. The receiver applies it to decoder and adapter output; the consumer applies it to every batch, native ones included, so the stricter effective limit wins |
 | `adapterTimeoutMs` | 15,000 | Integer from 1 to 60,000 |
 | `maxOperations` | 1,000 | Integer from 1 to 10,000 |
 | `executionTimeoutMs` | 15,000 | Integer from 1 to 60,000 |
@@ -2025,7 +2025,7 @@ const OPERATIONS = {
 export const contentfulAdapter: WebhookAdapter = ({ method, url, headers, rawBody }) => {
   let body: string
   try {
-    body = new TextDecoder('utf-8', { fatal: true }).decode(rawBody)
+    body = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(rawBody)
   } catch {
     return { ok: false, reason: 'unauthorized' }
   }
@@ -2037,11 +2037,8 @@ export const contentfulAdapter: WebhookAdapter = ({ method, url, headers, rawBod
   }
 
   // Only headers named in x-contentful-signed-headers are covered by the signature.
-  const signed = new Set(
-    (headers.get('x-contentful-signed-headers') ?? '')
-      .split(',')
-      .map((name) => name.trim().toLowerCase()),
-  )
+  // Mirror the verifier: it splits the list on ',' and matches names exactly as written.
+  const signed = new Set((headers.get('x-contentful-signed-headers') ?? '').trim().split(','))
   if (!signed.has('x-contentful-topic')) return { ok: false, reason: 'unauthorized' }
 
   const target = new URL(url)
@@ -2144,7 +2141,7 @@ export const sanityAdapter: WebhookAdapter = async ({ headers, rawBody }) => {
 
   let body: string
   try {
-    body = new TextDecoder('utf-8', { fatal: true }).decode(rawBody)
+    body = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(rawBody)
     // The SDK has no freshness check; enforce one in both directions.
     const { timestamp } = decodeSignatureHeader(header)
     if (Math.abs(Date.now() - timestamp) > 5 * 60_000) return { ok: false, reason: 'unauthorized' }

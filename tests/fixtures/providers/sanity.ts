@@ -29,7 +29,7 @@ export const createSanityAdapter = (options: SanityAdapterOptions): WebhookAdapt
 
     let body: string
     try {
-      body = new TextDecoder('utf-8', { fatal: true }).decode(rawBody)
+      body = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(rawBody)
       // Sanity timestamps are in milliseconds; both directions are checked.
       const { timestamp } = decodeSignatureHeader(header)
       if (Math.abs(now() - timestamp) > tolerance) return { ok: false, reason: 'unauthorized' }

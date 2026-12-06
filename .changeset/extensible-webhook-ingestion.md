@@ -31,3 +31,4 @@ Framework-agnostic, multi-target cache invalidation.
 - Centrally enabled globals were not discovered as media dependents.
 - A globally excluded or explicitly disabled media collection could re-enable itself through media dependency handling, and discovery re-read local `custom` independently of the resolved configuration.
 - Media locale resolution hard-coded the collection slug `media`.
+- The documented Contentful and Sanity adapters decode the body with `ignoreBOM: true`, so a leading byte order mark cannot make different bytes verify as the signed text, and the Contentful adapter reads the signed-header list exactly as the SDK does. The library's native receiver verifies raw bytes and was not affected.
