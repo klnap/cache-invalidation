@@ -217,6 +217,9 @@ const readExtensionResult = (
   if (Reflect.ownKeys(value).some((key) => typeof key !== 'string' || !allowedKeys.includes(key))) {
     throw new CacheAdapterContractError('Adapter result has unsupported properties')
   }
+  if (!Array.isArray(read('events'))) {
+    throw new CacheAdapterContractError('Adapter result.events must be an array')
+  }
   const deliveryId = read('deliveryId')
   if (
     deliveryId !== undefined &&
