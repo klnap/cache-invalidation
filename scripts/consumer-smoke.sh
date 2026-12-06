@@ -37,8 +37,8 @@ npm install --no-audit --no-fund "$tarball" >/dev/null
 cat > minimal-smoke.mjs <<'JS'
 import assert from 'node:assert/strict'
 import * as core from '@klnap/cache-invalidation'
-import { http } from '@klnap/cache-invalidation/dispatchers/http'
-import { createWebhookHandler } from '@klnap/cache-invalidation/consumers/http'
+import { createWebhookDispatcher } from '@klnap/cache-invalidation/webhooks'
+import { createWebhookHandler } from '@klnap/cache-invalidation/webhooks'
 import { createCacheInvalidationProducer } from '@klnap/cache-invalidation'
 import { createServer } from 'node:http'
 import { Readable } from 'node:stream'
@@ -97,7 +97,7 @@ await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
 const address = server.address()
 const producer = createCacheInvalidationProducer({
   source: 'https://catalog.example.com',
-  dispatcher: http({ allowInsecure: true, retries: 0, targets: {
+  dispatcher: createWebhookDispatcher({ allowInsecure: true, retries: 0, targets: {
     generic: { url: `http://127.0.0.1:${address.port}/events`, secret },
   } }),
 })
@@ -110,7 +110,7 @@ JS
 node minimal-smoke.mjs
 cat > consumer.mts <<'TS'
 import type { CloudEvent, Dispatcher } from '@klnap/cache-invalidation'
-import { http } from '@klnap/cache-invalidation/dispatchers/http'
+import { createWebhookDispatcher } from '@klnap/cache-invalidation/webhooks'
 
 const event: CloudEvent = {
   specversion: '1.0',
@@ -119,7 +119,7 @@ const event: CloudEvent = {
   type: 'com.example.changed.v1',
   data: {},
 }
-const dispatcher: Dispatcher = http({
+const dispatcher: Dispatcher = createWebhookDispatcher({
   targets: { website: { url: 'https://example.test/revalidate', secret: 'whsec_c2VjcmV0' } },
 })
 void event
@@ -152,10 +152,10 @@ import {
   cacheInvalidation,
   deferCacheInvalidationUntilCommit,
 } from '@klnap/cache-invalidation/producers/payload'
-import { http } from '@klnap/cache-invalidation/dispatchers/http'
+import { createWebhookDispatcher } from '@klnap/cache-invalidation/webhooks'
 import type { Plugin } from 'payload'
 
-const dispatcher: Dispatcher = http({
+const dispatcher: Dispatcher = createWebhookDispatcher({
   targets: { website: { url: 'https://example.test/revalidate', secret: 'whsec_c2VjcmV0' } },
 })
 const plugin: Plugin = cacheInvalidation({ source: 'https://cms.example/events', dispatcher })
@@ -169,11 +169,11 @@ import {
   cacheInvalidation,
   deferCacheInvalidationUntilCommit,
 } from '@klnap/cache-invalidation/producers/payload'
-import { http } from '@klnap/cache-invalidation/dispatchers/http'
+import { createWebhookDispatcher } from '@klnap/cache-invalidation/webhooks'
 
 const plugin = cacheInvalidation({
   source: 'https://cms.example/events',
-  dispatcher: http({
+  dispatcher: createWebhookDispatcher({
     targets: { website: { url: 'https://example.test/revalidate', secret: 'whsec_c2VjcmV0' } },
   }),
 })
@@ -298,7 +298,7 @@ import {
   createCacheInvalidationHandler,
   defineCache,
 } from '@klnap/cache-invalidation/consumers/next'
-import { http } from '@klnap/cache-invalidation/dispatchers/http'
+import { createWebhookDispatcher } from '@klnap/cache-invalidation/webhooks'
 import { cacheInvalidation } from '@klnap/cache-invalidation/producers/payload'
 import { resourceChangeV1DataSchema } from '@klnap/cache-invalidation'
 import { sqliteAdapter } from '@payloadcms/db-sqlite'

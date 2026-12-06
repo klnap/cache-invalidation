@@ -1,8 +1,8 @@
 import type { CloudEvent, DispatchOutcome, Dispatcher } from '@klnap/cache-invalidation'
 import { createCacheInvalidationProducer } from '@klnap/cache-invalidation'
-import { createWebhookHandler } from '@klnap/cache-invalidation/consumers/http'
+import { createWebhookHandler } from '@klnap/cache-invalidation/webhooks'
 import { resourceChangeV1DataSchema } from '@klnap/cache-invalidation'
-import { http } from '@klnap/cache-invalidation/dispatchers/http'
+import { createWebhookDispatcher } from '@klnap/cache-invalidation/webhooks'
 import {
   createCacheInvalidationHandler,
   defineCache,
@@ -45,13 +45,13 @@ const cache = defineCache({
 })
 
 const POST = createCacheInvalidationHandler({
-  config: cache.config,
+  cache,
   secret: 'whsec_c2VjcmV0',
   allowedSources: ['https://cms.example.com', 'https://index.example.com'],
 })
 void POST
 
-const dispatcher: Dispatcher = http({
+const dispatcher: Dispatcher = createWebhookDispatcher({
   targets: {
     website: { url: 'https://example.test/api/invalidate', secret: 'whsec_c2VjcmV0' },
     indexing: { url: 'https://index.example.test/events', secret: 'whsec_c2VjcmV0' },

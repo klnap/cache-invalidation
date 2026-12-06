@@ -99,7 +99,7 @@ const isJsonExtensionValue = (value: unknown): boolean =>
   typeof value === 'boolean' ||
   (typeof value === 'number' && Number.isFinite(value))
 
-const validateEvent = (value: unknown): CloudEvent => {
+export const validateCloudEvent = (value: unknown): CloudEvent => {
   if (!isRecord(value)) throw new CloudEventParseError('CloudEvent must be a JSON object')
   if (value.specversion !== '1.0') {
     throw new CloudEventParseError('CloudEvent specversion must be "1.0"')
@@ -184,14 +184,14 @@ export const parseCloudEvents = (value: unknown, contentType: string): CloudEven
     if (!isJsonContentType(contentType) || Array.isArray(value)) {
       throw new CloudEventParseError('Expected one CloudEvent JSON object')
     }
-    return [validateEvent(value)]
+    return [validateCloudEvent(value)]
   }
 
   if (mediaType === CLOUDEVENTS_BATCH_JSON) {
     if (!isJsonContentType(contentType) || !Array.isArray(value)) {
       throw new CloudEventParseError('Expected a CloudEvents JSON batch')
     }
-    return value.map(validateEvent)
+    return value.map(validateCloudEvent)
   }
 
   throw new CloudEventParseError('Unsupported CloudEvents content type')

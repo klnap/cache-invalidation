@@ -1,6 +1,7 @@
 import type { StandardSchemaV1 } from '@standard-schema/spec'
 import type { CloudEvent } from '../../core/cloudevents.js'
-import type { Logger } from '../../core/types.js'
+import type { CacheConsumerLimits } from '../types.js'
+import type { WebhookIngressLimits } from '../../webhooks/types.js'
 import type {
   BuiltPaths,
   BuiltTags,
@@ -121,17 +122,10 @@ type RuleNode<
   | BoundRuleNode<TSchemas, TTags, TPaths, TLayer>
   | RuleGroup<TSchemas, TTags, TPaths, TLayer>
 
-export type CacheInvalidationHandlerOptions = {
-  allowedSources?: readonly string[]
-  maxBodyBytes?: number
-  bodyTimeoutMs?: number
-  maxEvents?: number
-  maxOperations?: number
-  executionTimeoutMs?: number
-  logger?: Logger
-}
+/** Limits for the native Next.js handler: consumer policy plus webhook transport limits. */
+export type CacheInvalidationHandlerOptions = CacheConsumerLimits & WebhookIngressLimits
 
-export type DefineCacheInput<
+export type CacheConfig<
   TTags extends TagDeclarations = Record<never, never>,
   TPaths extends PathDeclarations = Record<never, never>,
   TSchemas extends SchemaMap = Record<never, never>,
@@ -160,17 +154,9 @@ export type CacheDefinition<
   TSchemas extends SchemaMap,
   TExecutors extends ExecutorMap,
 > = {
-  readonly config: CacheHandlerConfig<TTags, TPaths, TSchemas, TExecutors>
   readonly tags: BuiltTags<TTags>
   readonly paths: BuiltPaths<TPaths>
-}
-
-export type CacheHandlerConfig<
-  TTags extends TagDeclarations,
-  TPaths extends PathDeclarations,
-  TSchemas extends SchemaMap,
-  TExecutors extends ExecutorMap,
-> = {
+  /** Prepared state read by the consumer; not part of the public contract. */
   readonly [CACHE_DEFINITION]: {
     schemas: TSchemas
     rules: Readonly<Record<string, unknown>>

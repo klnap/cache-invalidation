@@ -8,7 +8,7 @@ import { join } from 'node:path'
 import { postgresAdapter } from '@payloadcms/db-postgres'
 import { buildConfig, getPayload, type Payload, type PayloadRequest } from 'payload'
 import type { DispatchInput, Dispatcher } from '../../src/core/types.js'
-import { http } from '../../src/dispatchers/http/index.js'
+import { createWebhookDispatcher } from '../../src/webhooks/index.js'
 import { cacheInvalidation } from '../../src/producers/payload/plugin.js'
 import { deferCacheInvalidationUntilCommit } from '../../src/producers/payload/lifecycle/deferred.js'
 import { resolveMediaDependentChanges } from '../../src/producers/payload/media/resolve-media-dependents.js'
@@ -512,7 +512,7 @@ describe('Payload transaction-aware invalidation (PostgreSQL)', () => {
     const address = receiver.address()
     if (!address || typeof address === 'string') throw new Error('Expected HTTP receiver port')
 
-    signedTransport = http({
+    signedTransport = createWebhookDispatcher({
       allowInsecure: true,
       retries: 0,
       timeoutMs: 1_000,

@@ -410,8 +410,8 @@ describe('revalidate', () => {
   })
 
   const createTestRevalidate = async (targets: Array<{ url: string; secret: string }>) => {
-    const { http } = await import('../../../dispatchers/http/index.js')
-    const dispatcher = http({
+    const { createWebhookDispatcher } = await import('../../../webhooks/index.js')
+    const dispatcher = createWebhookDispatcher({
       targets: Object.fromEntries(
         targets.map((target, index) => [
           `target-${index}`,
@@ -836,13 +836,13 @@ describe('revalidate', () => {
   })
 
   it('dispatches global single-locale publish when title changes within batch window', async () => {
-    const { http } = await import('../../../dispatchers/http/index.js')
+    const { createWebhookDispatcher } = await import('../../../webhooks/index.js')
     const fetchMock = mock(() => Promise.resolve({ ok: true, status: 200 }))
     // @ts-expect-error test double
     globalThis.fetch = fetchMock
 
     const saveAt = '2026-01-01T12:00:30.000Z'
-    const dispatcher = http({
+    const dispatcher = createWebhookDispatcher({
       targets: { website: { url: 'http://frontend.test/api/revalidate', secret: 'whsec_cw==' } },
       allowInsecure: true,
     })
@@ -890,13 +890,13 @@ describe('revalidate', () => {
   })
 
   it('skips dispatch when only plugin excludeFields change', async () => {
-    const { http } = await import('../../../dispatchers/http/index.js')
+    const { createWebhookDispatcher } = await import('../../../webhooks/index.js')
     const fetchMock = mock(() => Promise.resolve({ ok: true, status: 200 }))
     // @ts-expect-error test double
     globalThis.fetch = fetchMock
 
     const saveAt = '2026-01-01T12:00:00.000Z'
-    const dispatcher = http({
+    const dispatcher = createWebhookDispatcher({
       targets: { website: { url: 'http://frontend.test/api/revalidate', secret: 'whsec_cw==' } },
       allowInsecure: true,
     })
@@ -953,13 +953,13 @@ describe('revalidate', () => {
   })
 
   it('dispatches when schema excludeFields replaces plugin list', async () => {
-    const { http } = await import('../../../dispatchers/http/index.js')
+    const { createWebhookDispatcher } = await import('../../../webhooks/index.js')
     const fetchMock = mock(() => Promise.resolve({ ok: true, status: 200 }))
     // @ts-expect-error test double
     globalThis.fetch = fetchMock
 
     const saveAt = '2026-01-01T12:00:00.000Z'
-    const dispatcher = http({
+    const dispatcher = createWebhookDispatcher({
       targets: { website: { url: 'http://frontend.test/api/revalidate', secret: 'whsec_cw==' } },
       allowInsecure: true,
     })
@@ -1019,13 +1019,13 @@ describe('revalidate', () => {
   })
 
   it('dispatches all published locales when identifier changes on one tab (language switcher slugs)', async () => {
-    const { http } = await import('../../../dispatchers/http/index.js')
+    const { createWebhookDispatcher } = await import('../../../webhooks/index.js')
     const fetchMock = mock(() => Promise.resolve({ ok: true, status: 200 }))
     // @ts-expect-error test double
     globalThis.fetch = fetchMock
 
     const saveAt = '2026-01-01T12:00:00.000Z'
-    const dispatcher = http({
+    const dispatcher = createWebhookDispatcher({
       targets: { website: { url: 'http://frontend.test/api/revalidate', secret: 'whsec_cw==' } },
       allowInsecure: true,
     })

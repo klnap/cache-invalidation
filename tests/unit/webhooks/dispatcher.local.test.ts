@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from 'bun:test'
 import { createServer, type Server } from 'node:http'
 import { once } from 'node:events'
-import { http } from '../../../src/dispatchers/http/index.ts'
+import { createWebhookDispatcher } from '../../../src/webhooks/index.ts'
 import { Webhook } from 'standardwebhooks'
 import {
   parseCloudEvents,
@@ -60,7 +60,7 @@ describe('http dispatcher with real local HTTP transport', () => {
     })
     servers.push(server)
     const url = await listen(server)
-    const result = await http({
+    const result = await createWebhookDispatcher({
       allowInsecure: true,
       deadlineMs: 3_000,
       retries: 1,
@@ -92,7 +92,7 @@ describe('http dispatcher with real local HTTP transport', () => {
     servers.push(redirect)
     const url = await listen(redirect)
 
-    const result = await http({
+    const result = await createWebhookDispatcher({
       allowInsecure: true,
       retries: 0,
       targets: { local: { url, secret } },
@@ -121,7 +121,7 @@ describe('http dispatcher with real local HTTP transport', () => {
     const url = await listen(server)
     const events = Array.from({ length: 8 }, (_, index) => ({ ...event, id: `event-${index}` }))
     const started = performance.now()
-    const result = await http({
+    const result = await createWebhookDispatcher({
       allowInsecure: true,
       deadlineMs: 3_000,
       maxEventItems: 1,
@@ -206,7 +206,7 @@ describe('http dispatcher with real local HTTP transport', () => {
         data: { affected: [{ type: 'catalog.product.updated' }] },
       },
     ]
-    const dispatcher = http({
+    const dispatcher = createWebhookDispatcher({
       allowInsecure: true,
       retries: 0,
       targets: {
@@ -290,7 +290,7 @@ describe('http dispatcher with real local HTTP transport', () => {
     const targets = Object.fromEntries(
       responders.map(({ name, url }) => [name, { url, secret: targetSecret(name) }]),
     )
-    const result = await http({
+    const result = await createWebhookDispatcher({
       allowInsecure: true,
       deadlineMs: 2_000,
       retries: 0,

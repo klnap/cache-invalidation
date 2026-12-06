@@ -1,3 +1,4 @@
+import { assertJsonValue } from './json-value.js'
 import { createDispatchError } from './dispatch-outcome.js'
 import { CLOUDEVENTS_JSON, parseCloudEvents, type CloudEvent } from './cloudevents.js'
 import { isAbsoluteUri } from './uri.js'
@@ -32,53 +33,6 @@ export type CacheInvalidationProducer = {
 const isPlainRecord = (value: object): boolean => {
   const prototype = Object.getPrototypeOf(value)
   return prototype === Object.prototype || prototype === null
-}
-
-const assertJsonValue = (value: unknown, ancestors = new WeakSet<object>()): void => {
-  if (
-    value === null ||
-    typeof value === 'string' ||
-    typeof value === 'boolean' ||
-    (typeof value === 'number' && Number.isFinite(value))
-  ) {
-    return
-  }
-  if (typeof value !== 'object') throw new TypeError('Event data must contain only JSON values')
-  if (ancestors.has(value)) throw new TypeError('Event data must not be cyclic')
-  ancestors.add(value)
-  try {
-    if (Array.isArray(value)) {
-      if (Object.getPrototypeOf(value) !== Array.prototype) {
-        throw new TypeError('Event data arrays must be ordinary arrays')
-      }
-      const keys = Reflect.ownKeys(value)
-      if (keys.some((key) => key !== 'length' && typeof key !== 'string')) {
-        throw new TypeError('Event data must not contain symbol properties')
-      }
-      for (let index = 0; index < value.length; index += 1) {
-        const descriptor = Object.getOwnPropertyDescriptor(value, String(index))
-        if (!descriptor || !('value' in descriptor) || !descriptor.enumerable) {
-          throw new TypeError('Event data arrays must not be sparse or contain accessors')
-        }
-        assertJsonValue(descriptor.value, ancestors)
-      }
-      if (keys.length !== value.length + 1) {
-        throw new TypeError('Event data arrays must not have custom properties')
-      }
-      return
-    }
-    if (!isPlainRecord(value)) throw new TypeError('Event data objects must be plain JSON objects')
-    for (const key of Reflect.ownKeys(value)) {
-      if (typeof key !== 'string') throw new TypeError('Event data must not contain symbol keys')
-      const descriptor = Object.getOwnPropertyDescriptor(value, key)
-      if (!descriptor || !('value' in descriptor) || !descriptor.enumerable) {
-        throw new TypeError('Event data objects must contain enumerable data properties')
-      }
-      assertJsonValue(descriptor.value, ancestors)
-    }
-  } finally {
-    ancestors.delete(value)
-  }
 }
 
 const standardAttributeNames = new Set([

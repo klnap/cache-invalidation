@@ -31,10 +31,9 @@ const publicExports = {
     'deferCacheInvalidationUntilCommit',
     'cacheInvalidation',
   ],
-  './consumers/next': ['createCacheInvalidationHandler', 'defineCache'],
-  './consumers/http': ['createWebhookHandler'],
-  './dispatchers': ['http'],
-  './dispatchers/http': ['http'],
+  './webhooks': ['createWebhookDispatcher', 'createWebhookHandler'],
+  './consumers': ['createCacheConsumer'],
+  './consumers/next': ['createCacheInvalidationHandler', 'createNextCacheConsumer', 'defineCache'],
 } as const
 
 describe('package export subpaths', () => {
@@ -61,11 +60,11 @@ describe('package export subpaths', () => {
           tags: { pages: 'pages' },
           rules: ({ tags }) => ({ 'payload.collection.pages': [tags.pages] }),
         })
-        expect(Object.keys(cache)).toEqual(['config', 'tags', 'paths'])
+        expect(Object.keys(cache)).toEqual(['tags', 'paths'])
         expect(cache).not.toHaveProperty('handler')
         expect(
           typeof createCacheInvalidationHandler({
-            config: cache.config,
+            cache,
             secret: 'whsec_c2VjcmV0',
           }),
         ).toBe('function')
@@ -76,9 +75,9 @@ describe('package export subpaths', () => {
     })
   }
 
-  it('dispatchers barrel exposes only the current transport API', async () => {
-    const mod = await import('@klnap/cache-invalidation/dispatchers')
-    expect(mod).toHaveProperty('http')
+  it('webhooks entrypoint exposes only the current transport API', async () => {
+    const mod = await import('@klnap/cache-invalidation/webhooks')
+    expect(mod).not.toHaveProperty('http')
     expect(mod).not.toHaveProperty('normalizeTargets')
     expect(mod).not.toHaveProperty('resolveRevalidationTargets')
   })

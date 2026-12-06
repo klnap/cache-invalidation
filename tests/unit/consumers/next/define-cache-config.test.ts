@@ -22,7 +22,7 @@ describe('defineCache configuration', () => {
     )
   })
 
-  it('returns only the config and declared helpers, without a bound handler method', () => {
+  it('returns only the declared helpers, without a bound handler method', () => {
     const cache = defineCache({
       tags: { page: 'page:[id]' },
       paths: { page: '/pages/[id]' },
@@ -32,10 +32,11 @@ describe('defineCache configuration', () => {
       }),
     })
 
-    expect(cache.config).toBeDefined()
+    expect(cache).toBeDefined()
     expect(cache.tags.page({ id: '42' })).toBe('page:42')
     expect(cache.paths.page({ id: '42' })).toBe('/pages/42')
-    expect(Object.keys(cache)).toEqual(['config', 'tags', 'paths'])
+    expect(Object.keys(cache)).toEqual(['tags', 'paths'])
+    expect(cache).not.toHaveProperty('config')
   })
 
   it('prepares one immutable config from the helpers returned to the caller', () => {
@@ -46,11 +47,11 @@ describe('defineCache configuration', () => {
         page: { tags: [tags.page], paths: [paths.page] },
       }),
     })
-    const state = cache.config[CACHE_DEFINITION]
+    const state = cache[CACHE_DEFINITION]
 
     expect(state.tagHelpers).toBe(cache.tags)
     expect(state.pathHelpers).toBe(cache.paths)
-    expect(Object.isFrozen(cache.config)).toBe(true)
+    expect(Object.isFrozen(cache)).toBe(true)
     expect(Object.isFrozen(state)).toBe(true)
     expect(Object.isFrozen(state.rules)).toBe(true)
   })

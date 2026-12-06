@@ -1,6 +1,6 @@
 import { postgresAdapter } from '@payloadcms/db-postgres'
 import { cacheInvalidation } from '@klnap/cache-invalidation/producers/payload'
-import { http } from '@klnap/cache-invalidation/dispatchers/http'
+import { createWebhookDispatcher } from '@klnap/cache-invalidation/webhooks'
 import { buildConfig } from 'payload'
 import { Articles } from './collections/Articles'
 import { Authors } from './collections/Authors'
@@ -23,7 +23,7 @@ export default buildConfig({
       source: 'https://cache-invalidation-playground.local/payload',
       collections: { articles: true, categories: true, authors: true, media: true },
       globals: { homepage: true, 'site-settings': true },
-      dispatcher: http({
+      dispatcher: createWebhookDispatcher({
         allowInsecure: process.env.CACHE_INVALIDATION_ALLOW_INSECURE === 'true',
         targets: {
           next: {

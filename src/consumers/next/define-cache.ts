@@ -3,7 +3,7 @@ import {
   CACHE_DEFINITION,
   type CacheDefinition,
   type CacheProfile,
-  type DefineCacheInput,
+  type CacheConfig,
   type ExecutorMap,
   RULE_EVENT_TYPE,
   type SchemaMap,
@@ -18,6 +18,7 @@ import { isCacheProfile } from './profile.js'
 import { buildPathDefs, buildTagDefs } from './registry-builders.js'
 
 export type {
+  CacheConfig,
   CacheDefinition,
   CacheInvalidationExecutionContext,
   CacheInvalidationExecutor,
@@ -25,7 +26,6 @@ export type {
   CacheInvalidationRuleContext,
   CacheInvalidationRuleResult,
   CacheProfile,
-  DefineCacheInput,
 } from './consumer-types.js'
 
 type UnknownRecord = Record<string, unknown>
@@ -277,7 +277,7 @@ export const defineCache = <
   const TSchemas extends SchemaMap = Record<never, never>,
   const TExecutors extends ExecutorMap = ExecutorMap,
 >(
-  input: DefineCacheInput<TTags, TPaths, TSchemas, TExecutors>,
+  input: CacheConfig<TTags, TPaths, TSchemas, TExecutors>,
 ): CacheDefinition<TTags, TPaths, TSchemas, TExecutors> => {
   if (!isPlainRecord(input))
     throw new CacheConfigurationError('defineCache() requires a plain object')
@@ -359,7 +359,9 @@ export const defineCache = <
   })
   const rules = normalizeRuleTree(rawRules, tagReferences, pathReferences)
 
-  const handlerConfig = Object.freeze({
+  const definition = Object.freeze({
+    tags,
+    paths,
     [CACHE_DEFINITION]: Object.freeze({
       schemas: Object.freeze(schemas),
       rules,
@@ -370,11 +372,6 @@ export const defineCache = <
       tagReferences: Object.freeze(tagReferences),
       pathReferences: Object.freeze(pathReferences),
     }),
-  })
-  const definition: CacheDefinition<TTags, TPaths, TSchemas, TExecutors> = Object.freeze({
-    config: handlerConfig,
-    tags,
-    paths,
   }) as unknown as CacheDefinition<TTags, TPaths, TSchemas, TExecutors>
   return definition
 }

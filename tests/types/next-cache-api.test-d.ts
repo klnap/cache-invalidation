@@ -4,7 +4,7 @@ import {
   type DispatchOutcome,
   type Dispatcher,
 } from '@klnap/cache-invalidation'
-import { http } from '@klnap/cache-invalidation/dispatchers/http'
+import { createWebhookDispatcher } from '@klnap/cache-invalidation/webhooks'
 import {
   createCacheInvalidationHandler,
   defineCache,
@@ -106,12 +106,12 @@ defineCache({
 })
 
 const POST = createCacheInvalidationHandler({
-  config: cache.config,
+  cache,
   secret: 'whsec_c2VjcmV0',
 })
 void POST
 
-const dispatcher: Dispatcher = http({
+const dispatcher: Dispatcher = createWebhookDispatcher({
   targets: { website: { url: 'https://example.test/api/invalidate', secret: 'whsec_c2VjcmV0' } },
 })
 const outcome: DispatchOutcome = { status: 'accepted', results: [] }

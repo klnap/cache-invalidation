@@ -2,7 +2,7 @@ import { Webhook } from 'standardwebhooks'
 import { serializeCloudEvent } from '../src/core/cloudevents.js'
 import { createCacheInvalidationProducer } from '../src/core/producer.js'
 import type { Dispatcher } from '../src/core/types.js'
-import { createWebhookHandler } from '../src/consumers/http/index.js'
+import { createWebhookHandler } from '../src/webhooks/index.js'
 import { createCacheInvalidationHandler, defineCache } from '../src/consumers/next/index.js'
 
 const source = 'https://benchmarks.example/source'

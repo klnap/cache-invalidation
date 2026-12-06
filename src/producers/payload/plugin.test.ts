@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'bun:test'
 import type { Config } from 'payload'
 
-import { http } from '../../dispatchers/http/index.js'
+import { createWebhookDispatcher } from '../../webhooks/index.js'
 
 import { cacheInvalidation } from './plugin.ts'
 import { readCacheInvalidationCustom } from './revalidation-custom.ts'
@@ -34,7 +34,7 @@ describe('cacheInvalidation plugin', () => {
   it('accepts an explicitly constructed dispatcher without depending on HTTP', () => {
     const plugin = cacheInvalidation({
       source,
-      dispatcher: http({
+      dispatcher: createWebhookDispatcher({
         targets: {
           website: {
             url: 'https://example.test/revalidate',
@@ -46,7 +46,7 @@ describe('cacheInvalidation plugin', () => {
 
     expect(plugin({ collections: [] } as unknown as Config)).toBeDefined()
     expect(() =>
-      http({
+      createWebhookDispatcher({
         targets: {
           website: {
             url: 'not a URL',

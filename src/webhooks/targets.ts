@@ -1,12 +1,12 @@
-import type { EventSelector } from '../../core/event-selector.js'
+import type { EventSelector } from '../core/event-selector.js'
 
-export type CacheInvalidationTarget = {
+export type WebhookTarget = {
   url: string
   secret: string
   filter?: EventSelector
 }
 
-export type TargetConfig = Record<string, CacheInvalidationTarget>
+export type WebhookTargetConfig = Record<string, WebhookTarget>
 
 const isPlainRecord = (value: unknown): value is Record<string, unknown> => {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) return false
@@ -29,7 +29,7 @@ const normalizeSelector = (
   return Array.isArray(value) ? (Object.freeze([...values]) as string[]) : (value as string)
 }
 
-export const toTargetList = (config: TargetConfig) => {
+export const toTargetList = (config: WebhookTargetConfig) => {
   if (!isPlainRecord(config)) throw new TypeError('HTTP targets must be a plain record')
   return Reflect.ownKeys(config).map((key) => {
     if (typeof key !== 'string' || key.length === 0) {
@@ -84,7 +84,7 @@ export const toTargetList = (config: TargetConfig) => {
 
 export const validateTarget = (
   name: string,
-  target: CacheInvalidationTarget,
+  target: WebhookTarget,
   allowInsecure = false,
 ): void => {
   if (!name) throw new TypeError('HTTP target name must be non-empty')

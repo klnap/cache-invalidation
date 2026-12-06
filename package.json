@@ -34,21 +34,17 @@
       "types": "./dist/producers/payload/index.d.ts",
       "default": "./dist/producers/payload/index.js"
     },
+    "./webhooks": {
+      "types": "./dist/webhooks/index.d.ts",
+      "default": "./dist/webhooks/index.js"
+    },
+    "./consumers": {
+      "types": "./dist/consumers/index.d.ts",
+      "default": "./dist/consumers/index.js"
+    },
     "./consumers/next": {
       "types": "./dist/consumers/next/index.d.ts",
       "default": "./dist/consumers/next/index.js"
-    },
-    "./consumers/http": {
-      "types": "./dist/consumers/http/index.d.ts",
-      "default": "./dist/consumers/http/index.js"
-    },
-    "./dispatchers": {
-      "types": "./dist/dispatchers/index.d.ts",
-      "default": "./dist/dispatchers/index.js"
-    },
-    "./dispatchers/http": {
-      "types": "./dist/dispatchers/http/index.d.ts",
-      "default": "./dist/dispatchers/http/index.js"
     }
   },
   "files": [

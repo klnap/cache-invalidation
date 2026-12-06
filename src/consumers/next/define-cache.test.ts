@@ -9,7 +9,7 @@ import type {
   CacheProfile,
   CacheDefinition,
   CacheRuleDescriptor,
-  DefineCacheInput,
+  CacheConfig,
   ExecutorMap,
   SchemaMap,
 } from './consumer-types.js'
@@ -38,7 +38,7 @@ const createPostHandler = <
   } & CacheInvalidationHandlerOptions,
 ) => {
   const { config, ...options } = input
-  return createCacheInvalidationHandler({ config: config.config, ...options })
+  return createCacheInvalidationHandler({ cache: config, ...options })
 }
 
 const signedRequest = (body: unknown, contentType = 'application/cloudevents+json') => {
@@ -161,7 +161,7 @@ type TestInput<
   TSchemas extends Record<string, StandardSchemaV1>,
   TExecutors extends Record<string, CacheInvalidationExecutor>,
 > = Omit<
-  DefineCacheInput<TTags, TPaths, PayloadTestSchemas & TSchemas, TExecutors>,
+  CacheConfig<TTags, TPaths, PayloadTestSchemas & TSchemas, TExecutors>,
   'config' | 'schemas'
 > & {
   schemas?: TSchemas
@@ -210,9 +210,9 @@ const testConsumer = <
     config: profile === undefined ? undefined : { tags: { profile } },
     schemas: { ...payloadTestSchemas, ...schemas },
     ...cacheInput,
-  } as DefineCacheInput<TTags, TPaths, PayloadTestSchemas & TSchemas, TExecutors>)
+  } as CacheConfig<TTags, TPaths, PayloadTestSchemas & TSchemas, TExecutors>)
   const POST = createCacheInvalidationHandler({
-    config: config.config,
+    cache: config,
     secret: signingSecret,
     ...handlerOptions,
   })
@@ -280,7 +280,7 @@ it('resolves a nested parameterized tag from a validated custom event schema', a
 
 describe('defineCache', () => {
   it('rejects handler configuration not returned by defineCache', () => {
-    expect(() => createCacheInvalidationHandler({ config: {} as never, secret })).toThrow(
+    expect(() => createCacheInvalidationHandler({ cache: {} as never, secret })).toThrow(
       CacheConfigurationError,
     )
   })
@@ -508,7 +508,7 @@ describe('defineCache', () => {
         'payload.collection.pages': [tags.page],
       }),
     })
-    const state = config.config[CACHE_DEFINITION]
+    const state = config[CACHE_DEFINITION]
     const runtimeConfig = {
       tags: state.tagReferences,
       paths: state.pathReferences,
