@@ -891,7 +891,7 @@ A dispatch failure after a confirmed commit does not undo the committed mutation
 
 A producer emits CloudEvents from any application, without Payload. The [quick start](#any-producer-to-any-consumer) shows one.
 
-##### Producer configuration
+### Producer configuration
 
 | Option | Description |
 | --- | --- |
@@ -925,7 +925,7 @@ If a custom dispatcher throws, the producer returns `unknown` with the event's i
 
 A new call to `emit()` creates a new logical event. It is not a retry of an earlier logical event.
 
-##### Custom dispatchers
+### Custom dispatchers
 
 Applications can implement their own transport or durable delivery policy using the public dispatcher contract:
 
