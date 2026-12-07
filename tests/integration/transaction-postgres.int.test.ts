@@ -911,6 +911,9 @@ describe('Payload transaction-aware invalidation (PostgreSQL)', () => {
     expect(await readById(created.id)).toMatchObject({ title: 'Before failure' })
   })
 
+  // The test sleeps about 20 times for the producer's one-second best-effort timer, which runs outside
+  // timed samples. Those sleeps alone take about 22 s, so the default 30 s limit leaves too little room.
+  // Measured on an idle host: about 32 s including payload setup. Limit set to 120 s.
   it('profiles PostgreSQL mutation SQL separately from interleaved latency samples', async () => {
     const plain = await payload.create({
       collection: 'plain-articles',
@@ -1403,5 +1406,5 @@ describe('Payload transaction-aware invalidation (PostgreSQL)', () => {
         ;(client as Queryable).query = query
       }
     }
-  })
+  }, 120_000)
 })
