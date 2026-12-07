@@ -30,6 +30,29 @@ No further optimization was attempted.
 
 Limitations: the host was shared and not isolated, there are six pairs of runs per workload, and only the receiver and Next.js handler paths were compared. Adapter and decoder paths have no 0.4.3 counterpart and were not measured, so their cost is unknown. Payload, PostgreSQL and signed delivery over HTTP were not re-measured for 0.5.0.
 
+## Ingress validation: 0.5.1 compared with 0.5.0
+
+The 0.5.1 native receive path additionally rejects non-finite numbers and bounds nesting before a consumer may skip measuring. Two checks were added: a regex that runs a per-event finite-number walk only when the body contains an exponent or a 309-digit run, and a linear bracket scan that bounds nesting (skipped for bodies too short to nest deeply).
+
+Environment: as above (shared WSL2 host, Bun 1.4.5). Method: `bun run scripts/performance-receiver.ts <checkout> <profile> <destination>`, alternating the two trees (order swapped between rounds), three runs per cell, each run the median of 15 rounds. The table gives the median of the run medians in µs per request; the loop includes request construction, Standard Webhooks verification, parsing and the destination.
+
+| Body | Destination | 0.5.0 | 0.5.1 |
+| --- | --- | ---: | ---: |
+| Small ASCII, 172 B | callback | 26.2 | 31.5 |
+| Small ASCII, 172 B | consumer | 35.0 | 37.9 |
+| Unicode, 242 B | callback | 32.1 | 31.8 |
+| Unicode, 242 B | consumer | 41.2 | 41.7 |
+| Exponent numbers, 653 B | callback | 32.4 | 37.9 |
+| Exponent numbers, 653 B | consumer | 47.5 | 46.5 |
+| Nested 30 levels, 339 B | callback | 30.9 | 32.7 |
+| Nested 30 levels, 339 B | consumer | 42.2 | 41.3 |
+| Large, 130 KB | callback | 1,661 | 2,055 |
+| Large, 130 KB | consumer | 2,057 | 2,481 |
+
+Interpretation: single runs on this host vary by 10–30% (the small callback cell ranged 25.8–27.2 µs for 0.5.0 and 26.6–33.0 µs for 0.5.1), so differences of a few microseconds on small bodies are not distinguishable from noise. The 130 KB body shows a measured regression of about 0.4 ms (20–24%), consistent with a linear cost of about 3 µs per KB for the nesting scan plus the number regex. Together they cost about as much as one walk of the parsed batch (about 0.6 ms for 200 KB), which the previous version avoided for consumers whose limit exceeds four times the body size. Nothing further was optimized.
+
+Limitations: three runs per cell, one shared host, native receiver only. Decoder and adapter paths were not benchmarked against 0.5.0; their correctness is covered by tests, and their cost is dominated by the existing single copy pass.
+
 ## Measurement boundaries
 
 The package has several independent performance boundaries:

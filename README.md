@@ -1233,7 +1233,9 @@ If the callback throws after performing some effects, the handler returns a sani
 
 #### How size is measured
 
-`maxNormalizedBytes` (receiver) and `maxNormalizedBytes` (consumer) measure normalized events as the UTF-8 length of every key and string, 8 per number, 1 per boolean or `null`, and the byte length of binary `data`.
+`maxNormalizedBytes` (receiver) and `maxNormalizedBytes` (consumer) measure normalized events as the UTF-8 length of every key and string, 8 per number, 1 per boolean or `null`, and the byte length of binary `data`. Every key counts, including `data`; `data_base64` counts as its decoded binary `data`; an unpaired surrogate counts 3 bytes, as `TextEncoder` encodes it. Every ingestion path measures the same normalized event, so equivalent events meet identical limit boundaries.
+
+Normalized data must be finite and nest at most 64 container levels below the event object. Native bodies are also bounded as raw text: the nesting scan counts brackets in the body before duplicate keys are resolved, so a deep value hidden under an overridden duplicate key is rejected even though `JSON.parse` would discard it. That raw transport limit is intentionally conservative; the normalized limits apply to what remains after parsing.
 
 Decoder and adapter output is measured while it is copied, so an oversized result is rejected before it is fully allocated. Native batches are plain parsed JSON: the receiver does not apply `maxNormalizedBytes` to them, and a consumer measures them against its own limit without copying them. Because a number counts 8 bytes but needs at least two bytes of JSON, a native batch measures at most four times its body size; a consumer whose limit exceeds that skips measuring.
 
@@ -1390,7 +1392,7 @@ Standard Webhooks signs the delivery id, timestamp and body, not other headers. 
 
 Decoder and adapter results are checked at runtime even though TypeScript describes them. A malformed result (`true`, a `Response`, an unknown `reason`, extra properties, accessors, a non-array `events`) is an implementation error and answers `500`; it is never read as success. An exception thrown by application code answers `500` with a fixed message.
 
-Events are copied as plain data without running accessors, limited by `maxEvents` and `maxNormalizedBytes` (see [How size is measured](#how-size-is-measured)), and validated as CloudEvents. Cyclic structures, class instances such as `Date`, functions, symbols, non-finite numbers, sparse arrays and invalid binary data are rejected; an invalid individual event answers `400`.
+Events are copied as plain data without running accessors, limited by `maxEvents` and `maxNormalizedBytes` (see [How size is measured](#how-size-is-measured)), and validated as CloudEvents. Only plain objects and arrays with enumerable own data properties are accepted, so an own `__proto__` property is preserved and validated rather than dropped. Cyclic structures, class instances such as `Date`, functions, symbols, accessors, non-enumerable properties, non-finite numbers, sparse arrays and invalid binary data are rejected; an invalid individual event answers `400`.
 
 `adapterTimeoutMs` bounds how long the handler waits. On timeout it aborts `signal`, answers `503`, and never invokes the callback or consumer, even if the adapter resolves later. Cancellation is cooperative: JavaScript cannot interrupt synchronous code, and the library does not sandbox decoders or adapters.
 
