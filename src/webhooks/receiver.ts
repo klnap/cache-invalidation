@@ -318,7 +318,8 @@ const parseNativeEvents = (
   // token follows `:`, `,`, `[` or whitespace. Without such a token every number is finite.
   if (/[:,[\s]-?\d+(?:\.\d+)?[eE]|\d{309}/.test(text)) {
     try {
-      measureJsonValue(events, { used: 0 }, Number.POSITIVE_INFINITY)
+      // Per event: measuring the batch array would add a level the normalized contract lacks.
+      for (const event of events) measureJsonValue(event, { used: 0 }, Number.POSITIVE_INFINITY)
     } catch {
       throw new CacheSchemaError('Invalid normalized event data')
     }

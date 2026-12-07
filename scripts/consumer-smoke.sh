@@ -151,6 +151,31 @@ const ingress = await createWebhookHandler({ secret: ingressSecret, consumer: st
 )
 assert.equal(ingress.status, 400)
 assert.equal(effects, 1)
+// Combined boundary: equivalent number spellings must not change the accepted nesting depth.
+const sendNative = (data) => {
+  const raw = JSON.stringify(envelope).replace('}', `,"data":${data}}`)
+  const at = new Date()
+  return createWebhookHandler({ secret: ingressSecret, consumer: strict(1000) })(
+    new Request('http://localhost/events', {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/cloudevents+json',
+        'webhook-id': 'm2',
+        'webhook-timestamp': String(Math.floor(at.getTime() / 1000)),
+        'webhook-signature': new Webhook(ingressSecret).sign('m2', at, raw),
+      },
+      body: raw,
+    }),
+  )
+}
+const wrapped = (levels, token) => '['.repeat(levels) + token + ']'.repeat(levels)
+for (const token of ['1', '1e0', '-1E+0']) {
+  const before = effects
+  assert.equal((await sendNative(wrapped(64, token))).status, 200, `64 levels, ${token}`)
+  assert.equal(effects, before + 1)
+  assert.equal((await sendNative(wrapped(65, token))).status, 400, `65 levels, ${token}`)
+  assert.equal(effects, before + 1)
+}
 console.log('optional peer isolation, installed generic HTTP flow and framework-free consumer OK')
 JS
 node minimal-smoke.mjs
