@@ -157,24 +157,11 @@ export const normalizeEvents = (value: unknown, limits: NormalizeLimits): CloudE
       if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) {
         throw new CacheSchemaError('CloudEvent must be a JSON object')
       }
-      const dataDescriptor = Object.getOwnPropertyDescriptor(raw, 'data')
-      if (dataDescriptor && !('value' in dataDescriptor)) {
-        throw new CacheSchemaError('CloudEvent data must be a data property')
-      }
-      const attributes: Record<string, unknown> = {}
-      const copied = copyJsonValue(withoutData(raw), {
-        counter,
-        maxBytes: limits.maxNormalizedBytes,
-      }) as Record<string, unknown>
-      Object.assign(attributes, copied)
-      if (dataDescriptor) {
-        attributes.data = copyJsonValue(dataDescriptor.value, {
-          allowBytes: true,
-          counter,
-          maxBytes: limits.maxNormalizedBytes,
-        })
-      }
-      events.push(validateCloudEvent(attributes))
+      events.push(
+        validateCloudEvent(
+          copyJsonValue(raw, { event: true, counter, maxBytes: limits.maxNormalizedBytes }),
+        ),
+      )
     }
   } catch (error) {
     if (error instanceof RangeError) throw new CacheSourceError('Normalized events too large')
@@ -182,17 +169,4 @@ export const normalizeEvents = (value: unknown, limits: NormalizeLimits): CloudE
     throw error
   }
   return events
-}
-
-const withoutData = (raw: object): object => {
-  const copy: Record<string, unknown> = {}
-  for (const key of Reflect.ownKeys(raw)) {
-    if (key === 'data') continue
-    const descriptor = Object.getOwnPropertyDescriptor(raw, key)
-    if (typeof key !== 'string' || !descriptor || !('value' in descriptor)) {
-      throw new TypeError('Event must contain only string-keyed data properties')
-    }
-    if (descriptor.enumerable) copy[key] = descriptor.value
-  }
-  return copy
 }
