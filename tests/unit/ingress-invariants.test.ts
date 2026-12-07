@@ -744,18 +744,34 @@ describe('large base64 payloads', () => {
   }
   const oldPattern = /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/
 
-  it('validates base64 exactly like the previous grammar on small inputs', () => {
-    const samples = ['', 'QQ==', 'QUI=', 'QUJD', 'A', 'AA', 'AAA', 'A===', '====', 'QQ=', 'QQ=A']
-    samples.push('QU=D', 'QQ==QQ==', 'QUJD=', 'QQ===', 'Q Q=', 'QQ\n==', 'é', 'QQ=\n', 'QUJD\n')
-    for (const sample of samples) {
-      let accepted = true
-      try {
-        validateCloudEvent({ ...base, data_base64: sample })
-      } catch {
-        accepted = false
-      }
-      expect(accepted, JSON.stringify(sample)).toBe(oldPattern.test(sample))
+  it('accepts exactly the strings the previous grammar accepts (exhaustive up to length 6)', () => {
+    // Alphabet covers every class the grammar distinguishes: digits, letters, +, /, =, whitespace, non-ASCII.
+    const alphabet = ['A', 'Q', 'z', '0', '+', '/', '=', ' ', '\n', '!', 'é']
+    const inputs: string[] = ['']
+    let frontier = ['']
+    for (let length = 1; length <= 6; length += 1) {
+      const next: string[] = []
+      for (const prefix of frontier) for (const char of alphabet) next.push(prefix + char)
+      for (const input of next) inputs.push(input)
+      frontier = next
     }
+    let mismatches = 0
+    let accepted = 0
+    for (const input of inputs) {
+      let valid = true
+      try {
+        validateCloudEvent({ ...base, data_base64: input })
+      } catch {
+        valid = false
+      }
+      if (valid) accepted += 1
+      if (valid !== oldPattern.test(input)) {
+        mismatches += 1
+        if (mismatches < 5) expect(valid, JSON.stringify(input)).toBe(oldPattern.test(input))
+      }
+    }
+    expect(mismatches).toBe(0)
+    expect(accepted).toBeGreaterThan(1000)
   })
 
   it('decodes an 8 MiB base64 value (6 MiB of bytes) through the receiver and consumer', async () => {
