@@ -117,6 +117,65 @@ const consumed = await consumer.consume([
 ])
 assert.equal(consumed.status, 'ok')
 assert.deepEqual(invalidated, ['7'])
+// Ingress invariants on the installed artifact: finite numbers, key and string byte accounting.
+const open = { '~standard': { version: 1, vendor: 'smoke', validate: (value) => ({ value }) } }
+let effects = 0
+const strict = (maxNormalizedBytes) => createCacheConsumer({
+  schemas: { 't.x': open },
+  rules: { 't.x': () => [{ layer: 'e', value: 'x' }] },
+  execute: { e: () => { effects += 1 } },
+  maxNormalizedBytes,
+})
+const envelope = { specversion: '1.0', id: 'i', source: 'urn:s', type: 't.x' }
+// 14 + 3 + 11 + 7 for the envelope, 4 for the "data" key, 1 + 5 for { k: '\uD800é' }.
+const lone = { ...envelope, data: { k: '\uD800é' } }
+await strict(45).consume([lone])
+assert.equal(effects, 1)
+await assert.rejects(strict(44).consume([lone]))
+await assert.rejects(strict(1000).consume([{ ...envelope, data: { n: Infinity } }]))
+const { Webhook } = await import('standardwebhooks')
+const ingressSecret = `whsec_${Buffer.from('installed-ingress').toString('base64')}`
+const overflow = JSON.stringify(envelope).replace('}', ',"data":{"n":1e400}}')
+const stamp = new Date()
+const ingress = await createWebhookHandler({ secret: ingressSecret, consumer: strict(1000) })(
+  new Request('http://localhost/events', {
+    method: 'POST',
+    headers: {
+      'content-type': 'application/cloudevents+json',
+      'webhook-id': 'm1',
+      'webhook-timestamp': String(Math.floor(stamp.getTime() / 1000)),
+      'webhook-signature': new Webhook(ingressSecret).sign('m1', stamp, overflow),
+    },
+    body: overflow,
+  }),
+)
+assert.equal(ingress.status, 400)
+assert.equal(effects, 1)
+// Combined boundary: equivalent number spellings must not change the accepted nesting depth.
+const sendNative = (data) => {
+  const raw = JSON.stringify(envelope).replace('}', `,"data":${data}}`)
+  const at = new Date()
+  return createWebhookHandler({ secret: ingressSecret, consumer: strict(1000) })(
+    new Request('http://localhost/events', {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/cloudevents+json',
+        'webhook-id': 'm2',
+        'webhook-timestamp': String(Math.floor(at.getTime() / 1000)),
+        'webhook-signature': new Webhook(ingressSecret).sign('m2', at, raw),
+      },
+      body: raw,
+    }),
+  )
+}
+const wrapped = (levels, token) => '['.repeat(levels) + token + ']'.repeat(levels)
+for (const token of ['1', '1e0', '-1E+0']) {
+  const before = effects
+  assert.equal((await sendNative(wrapped(64, token))).status, 200, `64 levels, ${token}`)
+  assert.equal(effects, before + 1)
+  assert.equal((await sendNative(wrapped(65, token))).status, 400, `65 levels, ${token}`)
+  assert.equal(effects, before + 1)
+}
 console.log('optional peer isolation, installed generic HTTP flow and framework-free consumer OK')
 JS
 node minimal-smoke.mjs

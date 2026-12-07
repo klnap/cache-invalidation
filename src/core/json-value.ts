@@ -1,9 +1,13 @@
 const MAX_DEPTH = 64
-const encoder = new TextEncoder()
 
 export type JsonCopyOptions = {
   /** Accept a `Uint8Array` as the root value (CloudEvents binary `data`). */
   allowBytes?: boolean
+  /**
+   * Treat the root as a CloudEvent: its own `data` may be a `Uint8Array`, and `data_base64` costs
+   * what its decoded `data` costs, so every ingestion path measures one normalized event.
+   */
+  event?: boolean
   /** Upper bound on the measured size; see {@link copyJsonValue}. */
   maxBytes?: number
   /** Shared counter so several values draw from one budget. */
@@ -19,8 +23,8 @@ const isPlainRecord = (value: object): boolean => {
  * Validate untrusted plain data and return a fresh copy.
  *
  * Only own enumerable data properties are read, so accessors and inherited behavior never run.
- * Size is the UTF-8 length of every key and string, 8 per number, 1 per boolean or null, and the
- * byte length of a root `Uint8Array`. It is checked while copying, so oversized input is rejected
+ * Size is the UTF-8 length of every key and string (a lone surrogate costs 3, as `TextEncoder`
+ * encodes it), 8 per number, 1 per boolean or null, and the byte length of binary data. It is checked while copying, so oversized input is rejected
  * before the whole value is allocated.
  */
 export const copyJsonValue = (value: unknown, options: JsonCopyOptions = {}): unknown => {
@@ -32,13 +36,13 @@ export const copyJsonValue = (value: unknown, options: JsonCopyOptions = {}): un
   }
   const ancestors = new WeakSet<object>()
 
-  const visit = (input: unknown, depth: number, root: boolean): unknown => {
+  const visit = (input: unknown, depth: number, bytesAllowed: boolean): unknown => {
     if (input === null || typeof input === 'boolean') {
       spend(1)
       return input
     }
     if (typeof input === 'string') {
-      spend(encoder.encode(input).byteLength)
+      spend(utf8Length(input))
       return input
     }
     if (typeof input === 'number') {
@@ -47,7 +51,7 @@ export const copyJsonValue = (value: unknown, options: JsonCopyOptions = {}): un
       return input
     }
     if (typeof input !== 'object') throw new TypeError('Event data must contain only JSON values')
-    if (root && options.allowBytes && input instanceof Uint8Array) {
+    if (bytesAllowed && input instanceof Uint8Array) {
       spend(input.byteLength)
       return Uint8Array.from(input)
     }
@@ -86,9 +90,20 @@ export const copyJsonValue = (value: unknown, options: JsonCopyOptions = {}): un
         if (!descriptor || !('value' in descriptor) || !descriptor.enumerable) {
           throw new TypeError('Event data objects must contain enumerable data properties')
         }
-        spend(encoder.encode(key).byteLength)
+        const binaryEvent = options.event === true && depth === 0
+        let entry: unknown
+        if (binaryEvent && key === 'data_base64' && typeof descriptor.value === 'string') {
+          // Costs its decoded size; invalid base64 is rejected by the envelope check afterwards.
+          const text = descriptor.value
+          const padding = text.endsWith('==') ? 2 : text.endsWith('=') ? 1 : 0
+          spend(utf8Length('data') + Math.max(0, Math.floor(text.length / 4) * 3 - padding))
+          entry = text
+        } else {
+          spend(utf8Length(key))
+          entry = visit(descriptor.value, depth + 1, binaryEvent && key === 'data')
+        }
         Object.defineProperty(copy, key, {
-          value: visit(descriptor.value, depth + 1, false),
+          value: entry,
           enumerable: true,
           writable: true,
           configurable: true,
@@ -100,23 +115,50 @@ export const copyJsonValue = (value: unknown, options: JsonCopyOptions = {}): un
     }
   }
 
-  return visit(value, 0, true)
+  return visit(value, 0, options.allowBytes === true)
 }
+
+/**
+ * True when parsed-valid JSON text nests containers more than `levels` deep. The data rules allow
+ * `MAX_DEPTH + 1` levels (the root is level one), which `levels` is derived from by the caller.
+ */
+export const nestsDeeperThan = (text: string, levels: number): boolean => {
+  let depth = 0
+  let inString = false
+  for (let index = 0; index < text.length; index += 1) {
+    const code = text.charCodeAt(index)
+    if (inString) {
+      if (code === 0x5c) index += 1
+      else if (code === 0x22) inString = false
+    } else if (code === 0x22) inString = true
+    else if (code === 0x5b || code === 0x7b) {
+      depth += 1
+      if (depth > levels) return true
+    } else if (code === 0x5d || code === 0x7d) depth -= 1
+  }
+  return false
+}
+
+/** Container levels an event may nest, counting the event object itself as level one. */
+export const MAX_EVENT_LEVELS = MAX_DEPTH + 1
 
 export const assertJsonValue = (value: unknown): void => {
   copyJsonValue(value)
 }
 
-/** UTF-8 byte length without allocating, matching `TextEncoder` for well-formed strings. */
+/** UTF-8 byte length without allocating; a lone surrogate costs 3, as `TextEncoder` encodes it. */
 export const utf8Length = (value: string): number => {
   let bytes = 0
   for (let index = 0; index < value.length; index += 1) {
     const code = value.charCodeAt(index)
     if (code < 0x80) bytes += 1
     else if (code < 0x800) bytes += 2
-    else if (code >= 0xd800 && code <= 0xdbff && index + 1 < value.length) {
-      bytes += 4
-      index += 1
+    else if (code >= 0xd800 && code <= 0xdbff) {
+      const next = value.charCodeAt(index + 1)
+      if (next >= 0xdc00 && next <= 0xdfff) {
+        bytes += 4
+        index += 1
+      } else bytes += 3
     } else bytes += 3
   }
   return bytes
@@ -132,12 +174,14 @@ export const measureJsonValue = (
   limit: number,
   depth = 0,
 ): void => {
-  if (depth > MAX_DEPTH) throw new TypeError('Event data is nested too deeply')
   let cost = 8
   if (value === null || typeof value === 'boolean') cost = 1
   else if (typeof value === 'string') cost = utf8Length(value)
-  else if (value instanceof Uint8Array) cost = value.byteLength
+  else if (typeof value === 'number') {
+    if (!Number.isFinite(value)) throw new TypeError('Event data must contain only JSON values')
+  } else if (value instanceof Uint8Array) cost = value.byteLength
   else if (typeof value === 'object') {
+    if (depth > MAX_DEPTH) throw new TypeError('Event data is nested too deeply')
     cost = 0
     if (Array.isArray(value)) {
       for (const item of value) measureJsonValue(item, counter, limit, depth + 1)

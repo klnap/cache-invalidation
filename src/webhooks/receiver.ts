@@ -23,6 +23,7 @@ import {
   CacheSchemaError,
   CacheSourceError,
 } from '../core/errors.js'
+import { MAX_EVENT_LEVELS, measureJsonValue, nestsDeeperThan } from '../core/json-value.js'
 import {
   markNormalized,
   markPlain,
@@ -293,8 +294,10 @@ const parseNativeEvents = (
   config: ValidatedWebhookReceiverConfig,
 ): CloudEvent[] => {
   let parsed: unknown
+  let text = ''
   try {
-    parsed = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(body))
+    text = new TextDecoder('utf-8', { fatal: true }).decode(body)
+    parsed = JSON.parse(text)
   } catch {
     throw new CacheSchemaError('Invalid JSON')
   }
@@ -305,7 +308,23 @@ const parseNativeEvents = (
   ) {
     throw new CacheSourceError(`Too many events (max ${config.maxEvents})`)
   }
-  return parseCloudEvents(parsed, contentType)
+  const events = parseCloudEvents(parsed, contentType)
+  // The consumer may skip measuring this batch, so depth is bounded here; a batch adds one level.
+  const levels = MAX_EVENT_LEVELS + (mediaType === CLOUDEVENTS_BATCH_JSON ? 1 : 0)
+  if (text.length > 2 * levels && nestsDeeperThan(text, levels)) {
+    throw new CacheSchemaError('Invalid normalized event data')
+  }
+  // A JSON number overflows to Infinity only with an exponent or 309+ integer digits, and a number
+  // token follows `:`, `,`, `[` or whitespace. Without such a token every number is finite.
+  if (/[:,[\s]-?\d+(?:\.\d+)?[eE]|\d{309}/.test(text)) {
+    try {
+      // Per event: measuring the batch array would add a level the normalized contract lacks.
+      for (const event of events) measureJsonValue(event, { used: 0 }, Number.POSITIVE_INFINITY)
+    } catch {
+      throw new CacheSchemaError('Invalid normalized event data')
+    }
+  }
+  return events
 }
 
 /**
