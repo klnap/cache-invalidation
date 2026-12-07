@@ -1,5 +1,32 @@
 const MAX_DEPTH = 64
 
+// Intrinsic typed-array accessors: they read internal slots, so a subclass or instance that
+// overrides `byteLength`, `buffer`, `length` or the iterator cannot misreport or inject bytes.
+const typedArray = Object.getPrototypeOf(Uint8Array.prototype) as object
+const intrinsic = (key: string | symbol): ((this: unknown) => unknown) =>
+  Object.getOwnPropertyDescriptor(typedArray, key)!.get as (this: unknown) => unknown
+const typedArrayTag = intrinsic(Symbol.toStringTag)
+const typedArrayBuffer = intrinsic('buffer')
+const typedArrayOffset = intrinsic('byteOffset')
+const typedArrayBytes = intrinsic('byteLength')
+
+/** True only for a real `Uint8Array` or `Buffer`; other typed arrays and look-alikes are not bytes. */
+const isUint8Array = (value: object): boolean => typedArrayTag.call(value) === 'Uint8Array'
+
+/** Copy the real bytes of a `Uint8Array` after `spend` has charged their intrinsic length. */
+const copyBytes = (input: object, spend: (amount: number) => void): Uint8Array => {
+  const length = typedArrayBytes.call(input) as number
+  spend(length)
+  const view = new Uint8Array(
+    typedArrayBuffer.call(input) as ArrayBufferLike,
+    typedArrayOffset.call(input) as number,
+    length,
+  )
+  const copy = new Uint8Array(length)
+  copy.set(view)
+  return copy
+}
+
 export type JsonCopyOptions = {
   /** Accept a `Uint8Array` as the root value (CloudEvents binary `data`). */
   allowBytes?: boolean
@@ -51,10 +78,7 @@ export const copyJsonValue = (value: unknown, options: JsonCopyOptions = {}): un
       return input
     }
     if (typeof input !== 'object') throw new TypeError('Event data must contain only JSON values')
-    if (bytesAllowed && input instanceof Uint8Array) {
-      spend(input.byteLength)
-      return Uint8Array.from(input)
-    }
+    if (bytesAllowed && isUint8Array(input)) return copyBytes(input, spend)
     if (depth > MAX_DEPTH) throw new TypeError('Event data is nested too deeply')
     if (ancestors.has(input)) throw new TypeError('Event data must not be cyclic')
     ancestors.add(input)
@@ -141,10 +165,6 @@ export const nestsDeeperThan = (text: string, levels: number): boolean => {
 
 /** Container levels an event may nest, counting the event object itself as level one. */
 export const MAX_EVENT_LEVELS = MAX_DEPTH + 1
-
-export const assertJsonValue = (value: unknown): void => {
-  copyJsonValue(value)
-}
 
 /** UTF-8 byte length without allocating; a lone surrogate costs 3, as `TextEncoder` encodes it. */
 export const utf8Length = (value: string): number => {

@@ -91,8 +91,9 @@ const isMediaType = (value: string): boolean =>
     value,
   )
 
+// A single character-class loop: nested quantifiers overflow the regex stack on multi-MiB input.
 const isBase64 = (value: string): boolean =>
-  /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(value)
+  value.length % 4 === 0 && /^[A-Za-z0-9+/]*={0,2}$/.test(value)
 
 const isJsonExtensionValue = (value: unknown): boolean =>
   typeof value === 'string' ||
@@ -164,7 +165,8 @@ export const validateCloudEvent = (value: unknown): CloudEvent => {
 
   if (typeof value.data_base64 === 'string') {
     const binary = atob(value.data_base64)
-    const data = Uint8Array.from(binary, (character) => character.charCodeAt(0))
+    const data = new Uint8Array(binary.length)
+    for (let index = 0; index < binary.length; index += 1) data[index] = binary.charCodeAt(index)
     const event = { ...value }
     delete event.data_base64
     event.data = data

@@ -1,4 +1,4 @@
-import { assertJsonValue } from './json-value.js'
+import { copyJsonValue } from './json-value.js'
 import { createDispatchError } from './dispatch-outcome.js'
 import { CLOUDEVENTS_JSON, parseCloudEvents, type CloudEvent } from './cloudevents.js'
 import { isAbsoluteUri } from './uri.js'
@@ -91,9 +91,17 @@ const createEvent = <TData>(
   if (typeof input.type !== 'string' || input.type.length === 0) {
     throw new TypeError('Event type must be a non-empty string')
   }
-  if (Object.hasOwn(input, 'data')) assertJsonValue(input.data)
+  const dataDescriptor = Object.getOwnPropertyDescriptor(input, 'data')
+  if (dataDescriptor && !('value' in dataDescriptor)) {
+    throw new TypeError('Event data must be a data property')
+  }
+  const hasData = dataDescriptor !== undefined
+  // Validate and snapshot in one pass, below an event-shaped root so data meets the same depth
+  // contract a consumer applies. The dispatched event carries this copy, never a reread value.
+  const data = hasData
+    ? (copyJsonValue({ data: dataDescriptor.value }) as { data: unknown }).data
+    : undefined
   const extensions = validateExtensions(input.extensions)
-  const hasData = Object.hasOwn(input, 'data')
   const event = {
     ...extensions,
     specversion: '1.0' as const,
@@ -108,7 +116,7 @@ const createEvent = <TData>(
         ? {}
         : { datacontenttype: input.datacontenttype }),
     ...(input.dataschema === undefined ? {} : { dataschema: input.dataschema }),
-    ...(hasData ? { data: input.data } : {}),
+    ...(hasData ? { data } : {}),
   }
   return parseCloudEvents(event, CLOUDEVENTS_JSON)[0] as CloudEvent<TData>
 }
