@@ -2,6 +2,8 @@ import { describe, expect, it, mock } from 'bun:test'
 import { createHmac } from 'node:crypto'
 import { Webhook } from 'standardwebhooks'
 import type { StandardSchemaV1 } from '@standard-schema/spec'
+import { validateCloudEvent, type CloudEvent } from '../../src/core/cloudevents.js'
+import { createCacheInvalidationProducer } from '../../src/core/producer.js'
 import { createCacheConsumer } from '../../src/consumers/index.js'
 import { copyJsonValue, measureJsonValue, utf8Length } from '../../src/core/json-value.js'
 import { normalizeEvents } from '../../src/core/prepare-events.js'
@@ -541,4 +543,276 @@ describe('shared normalized byte budget', () => {
       expect(rejected.effects).toBe(0)
     })
   }
+})
+
+describe('binary data uses intrinsic typed-array semantics', () => {
+  const real = Uint8Array.from({ length: 10 }, (_, i) => i + 1)
+  const cost = (bytes: number) => reference({ ...base, data: new Uint8Array(bytes) })
+  const direct = paths.find((path) => path.name === 'direct consumer')!
+  const inProcess = paths.filter((path) => path.name !== 'native signed HTTP')
+
+  /** Consume one event with `data` and report what the consumer rule saw. */
+  const seen = async (data: unknown, maxBytes: number) => {
+    let received: unknown
+    const consumer = createCacheConsumer({
+      schemas: { [base.type]: permissive },
+      rules: {
+        [base.type]: ({ data: value }) => {
+          received = value
+          return [{ layer: 'effect', value: 'x' }]
+        },
+      },
+      execute: { effect: () => {} },
+      maxNormalizedBytes: maxBytes,
+    })
+    try {
+      await consumer.consume([{ ...base, data } as never])
+      return { ok: true, received }
+    } catch {
+      return { ok: false, received }
+    }
+  }
+
+  it('charges the real length when byteLength is overridden to underreport', async () => {
+    const liar = Uint8Array.from(real)
+    Object.defineProperty(liar, 'byteLength', { get: () => 1 })
+    expect((await seen(liar, cost(10) - 1)).ok).toBe(false)
+    const exact = await seen(liar, cost(10))
+    expect(exact.ok).toBe(true)
+    expect(exact.received).toEqual(real)
+    for (const path of inProcess) {
+      const rejected = await path.deliver({ ...base, data: liar }, cost(10) - 1)
+      expect(rejected, path.name).toEqual({ status: expect.any(Number), effects: 0 })
+      expect(rejected.status, path.name).toBeGreaterThanOrEqual(400)
+      expect(await path.deliver({ ...base, data: liar }, cost(10))).toEqual({
+        status: 200,
+        effects: 1,
+      })
+    }
+  })
+
+  it('copies the real bytes when the iterator or length would inject more', async () => {
+    const forged = Uint8Array.from(real)
+    Object.defineProperty(forged, Symbol.iterator, {
+      value: function* () {
+        for (let i = 0; i < 5000; i += 1) yield 7
+      },
+    })
+    Object.defineProperty(forged, 'length', { get: () => 5000 })
+    const result = await seen(forged, cost(10))
+    expect(result.ok).toBe(true)
+    expect(result.received).toEqual(real)
+  })
+
+  it('ignores a subclass that overrides buffer, byteOffset or slice', async () => {
+    class Evil extends Uint8Array {
+      override get buffer(): ArrayBuffer {
+        return new ArrayBuffer(4096)
+      }
+      override get byteOffset(): number {
+        return 3
+      }
+      override slice(): Evil {
+        return new Evil(4096)
+      }
+    }
+    const evil = Evil.from(real)
+    const result = await seen(evil, cost(10))
+    expect(result.ok).toBe(true)
+    expect(result.received).toEqual(real)
+  })
+
+  it('accepts a Buffer, including a pooled one with a non-zero offset', async () => {
+    const pooled = Buffer.from(new ArrayBuffer(64), 8, 12).fill('pooled bytes')
+    expect(pooled.byteOffset).not.toBe(0)
+    const result = await seen(pooled, cost(pooled.byteLength))
+    expect(result.ok).toBe(true)
+    expect(Array.from(result.received as Uint8Array)).toEqual(Array.from(pooled))
+    expect((result.received as Uint8Array).buffer.byteLength).toBe(pooled.byteLength)
+    expect((await seen(pooled, cost(pooled.byteLength) - 1)).ok).toBe(false)
+  })
+
+  it('accepts a view into a larger buffer and empty binary data', async () => {
+    const view = new Uint8Array(new ArrayBuffer(64), 8, 5).fill(9)
+    expect((await seen(view, cost(5))).received).toEqual(new Uint8Array(5).fill(9))
+    const empty = await seen(new Uint8Array(0), cost(0))
+    expect(empty.ok).toBe(true)
+    expect(empty.received).toEqual(new Uint8Array(0))
+  })
+
+  it('rejects unsupported binary shapes', async () => {
+    const buffer = new ArrayBuffer(4)
+    const shapes: unknown[] = [
+      new Uint16Array(2),
+      new Int8Array(4),
+      new Float32Array(1),
+      new DataView(buffer),
+      buffer,
+      new Proxy(new Uint8Array(4), {}),
+      { [Symbol.toStringTag]: 'Uint8Array', length: 4 },
+      Object.create(Uint8Array.prototype),
+      [new Uint8Array(4)],
+      { nested: new Uint8Array(4) },
+    ]
+    for (const shape of shapes) {
+      expect((await seen(shape, 100_000)).ok, Object.prototype.toString.call(shape)).toBe(false)
+    }
+    for (const path of inProcess) {
+      const result = await path.deliver({ ...base, data: new Uint16Array(4) }, 100_000)
+      expect(result.effects, path.name).toBe(0)
+    }
+  })
+
+  it('enforces the budget before allocating the copy', async () => {
+    const huge = new Uint8Array(32 * 1024 * 1024)
+    const before = process.memoryUsage().arrayBuffers
+    expect((await seen(huge, 1000)).ok).toBe(false)
+    expect(process.memoryUsage().arrayBuffers - before).toBeLessThan(huge.byteLength)
+    expect((await direct.deliver({ ...base, data: huge }, 1000)).effects).toBe(0)
+  })
+})
+
+describe('producer and consumer share the event contract', () => {
+  const dispatched: CloudEvent[] = []
+  const producer = createCacheInvalidationProducer({
+    source: 'urn:test:producer',
+    dispatcher: {
+      dispatch: async ({ events }: { events: CloudEvent[] }) => {
+        dispatched.push(...events)
+        return { status: 'accepted', results: [] } as never
+      },
+    },
+  })
+  const consumerFor = (effect: () => void) => makeConsumer(256 * 1024, effect)
+
+  it('applies the consumer depth boundary: 64 levels pass, 65 are rejected before dispatch', async () => {
+    dispatched.length = 0
+    const effect = mock(() => {})
+    await producer.emit({ type: base.type, data: nest(64) })
+    expect(dispatched).toHaveLength(1)
+    await consumerFor(effect).consume(dispatched as never)
+    expect(effect).toHaveBeenCalledTimes(1)
+    await expect(producer.emit({ type: base.type, data: nest(65) })).rejects.toThrow(TypeError)
+    expect(dispatched).toHaveLength(1)
+    await expect(
+      consumerFor(effect).consume([{ ...base, data: nest(65) }] as never),
+    ).rejects.toThrow()
+    expect(effect).toHaveBeenCalledTimes(1)
+  })
+
+  it('rejects an accessor for data without invoking it', async () => {
+    dispatched.length = 0
+    const getter = mock(() => ({ a: 1 }))
+    const input = { type: base.type }
+    Object.defineProperty(input, 'data', { get: getter, enumerable: true })
+    await expect(producer.emit(input as never)).rejects.toThrow(TypeError)
+    expect(getter).not.toHaveBeenCalled()
+    const nestedGetter = { type: base.type, data: { list: [{}] } }
+    Object.defineProperty(nestedGetter.data.list[0], 'x', { get: getter, enumerable: true })
+    await expect(producer.emit(nestedGetter as never)).rejects.toThrow(TypeError)
+    expect(getter).not.toHaveBeenCalled()
+    expect(dispatched).toHaveLength(0)
+  })
+
+  it('dispatches the validated snapshot, not a value that changes afterwards', async () => {
+    dispatched.length = 0
+    const data = { a: [1], note: 'x' }
+    const pending = producer.emit({ type: base.type, data })
+    data.a.push(2)
+    data.note = 'changed'
+    await pending
+    expect(dispatched[0]!.data).toEqual({ a: [1], note: 'x' })
+    expect(dispatched[0]!.data).not.toBe(data)
+  })
+
+  it('preserves own "__proto__" data and rejects non-finite numbers', async () => {
+    dispatched.length = 0
+    await producer.emit({ type: base.type, data: JSON.parse('{"__proto__":{"k":1}}') })
+    expect(Object.hasOwn(dispatched[0]!.data as object, '__proto__')).toBe(true)
+    await expect(producer.emit({ type: base.type, data: { n: Infinity } })).rejects.toThrow(
+      TypeError,
+    )
+  })
+})
+
+describe('large base64 payloads', () => {
+  const MiB = 1024 * 1024
+  const payload = (megabytes: number) => {
+    const bytes = new Uint8Array(megabytes * MiB)
+    for (let i = 0; i < bytes.length; i += 4099) bytes[i] = i % 251
+    return bytes
+  }
+  const oldPattern = /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/
+
+  it('accepts exactly the strings the previous grammar accepts (exhaustive up to length 6)', () => {
+    // Alphabet covers every class the grammar distinguishes: digits, letters, +, /, =, whitespace, non-ASCII.
+    const alphabet = ['A', 'Q', 'z', '0', '+', '/', '=', ' ', '\n', '!', 'é']
+    const inputs: string[] = ['']
+    let frontier = ['']
+    for (let length = 1; length <= 6; length += 1) {
+      const next: string[] = []
+      for (const prefix of frontier) for (const char of alphabet) next.push(prefix + char)
+      for (const input of next) inputs.push(input)
+      frontier = next
+    }
+    let mismatches = 0
+    let accepted = 0
+    for (const input of inputs) {
+      let valid = true
+      try {
+        validateCloudEvent({ ...base, data_base64: input })
+      } catch {
+        valid = false
+      }
+      if (valid) accepted += 1
+      if (valid !== oldPattern.test(input)) {
+        mismatches += 1
+        if (mismatches < 5) expect(valid, JSON.stringify(input)).toBe(oldPattern.test(input))
+      }
+    }
+    expect(mismatches).toBe(0)
+    expect(accepted).toBeGreaterThan(1000)
+  })
+
+  it('decodes an 8 MiB base64 value (6 MiB of bytes) through the receiver and consumer', async () => {
+    const bytes = payload(6)
+    const text = Buffer.from(bytes).toString('base64')
+    expect(text.length).toBe(8 * MiB)
+    let received: Uint8Array | undefined
+    const consumer = createCacheConsumer({
+      schemas: { [base.type]: permissive },
+      rules: {
+        [base.type]: ({ data }) => {
+          received = data as Uint8Array
+          return [{ layer: 'effect', value: 'x' }]
+        },
+      },
+      execute: { effect: () => {} },
+      maxNormalizedBytes: 8 * MiB,
+    })
+    const handler = createWebhookHandler({ secret, consumer, maxBodyBytes: 16 * MiB })
+    const body = JSON.stringify({ ...base, data_base64: text })
+    const response = await handler(signed(body, 'application/cloudevents+json'))
+    expect(response.status).toBe(200)
+    expect(received!.byteLength).toBe(bytes.byteLength)
+    expect(Buffer.compare(received!, bytes)).toBe(0)
+  })
+
+  it('rejects an invalid large value as a bad request, not a server error', async () => {
+    const text = Buffer.from(payload(6)).toString('base64')
+    const handler = createWebhookHandler({
+      secret,
+      onEvents: async () => {},
+      maxBodyBytes: 16 * MiB,
+    })
+    for (const bad of [
+      `${text.slice(0, -4)}!!!!`,
+      `${text}=`,
+      `${text.slice(0, MiB)}*${text.slice(MiB + 1)}`,
+    ]) {
+      const body = JSON.stringify({ ...base, data_base64: bad })
+      const response = await handler(signed(body, 'application/cloudevents+json'))
+      expect(response.status).toBe(400)
+    }
+  })
 })
