@@ -102,6 +102,10 @@ Provider adapter examples in the README are tested with signatures from the prov
 
 `example/` exercises the public API; follow its nested `AGENTS.md` files. Do not replace real integration scenarios with mocks to obtain a pass. A measurement must state its workload, timing boundary, environment, sample count and provenance; do not attribute a candidate's numbers to a published package or add unrelated workloads into one end-to-end figure.
 
+## Repository housekeeping
+
+Never force-remove a worktree that contains modified or untracked files you have not identified. Inspect and preserve them first, then remove the worktree. Delete a branch only after its commits are merged or confirmed present on the target branch.
+
 ## Documentation
 
 `README.md` is the single consumer document. `PERFORMANCE.md` holds measurements and methodology, `SECURITY.md` the reporting policy, `CHANGELOG.md` the release history (generated from changesets in `.changeset/`), `example/README.md` the playground instructions. Do not add guides, ADRs, migration documents or documentation directories. Document only what exists and is verified; keep examples aligned with the declarations and tests.
