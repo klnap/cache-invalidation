@@ -1,7 +1,7 @@
 {
   "name": "@klnap/cache-invalidation",
   "version": "0.5.2",
-  "description": "Declarative, type-safe cache invalidation across applications with a framework-independent event protocol and native Payload CMS, HTTP, and Next.js integrations.",
+  "description": "Invalidate caches across applications with CloudEvents, signed webhooks, Payload CMS producers and Next.js consumers.",
   "keywords": [
     "revalidation",
     "cache",
@@ -10,7 +10,12 @@
     "type-safe",
     "event-driven",
     "nextjs",
-    "payloadcms"
+    "payloadcms",
+    "payload-plugin",
+    "cloudevents",
+    "standard-webhooks",
+    "webhooks",
+    "typescript"
   ],
   "homepage": "https://github.com/klnap/cache-invalidation#readme",
   "bugs": {
