@@ -1,6 +1,6 @@
 {
   "name": "@klnap/cache-invalidation",
-  "version": "0.5.2",
+  "version": "0.5.3",
   "description": "Invalidate caches across applications with CloudEvents, signed webhooks, Payload CMS producers and Next.js consumers.",
   "keywords": [
     "revalidation",
