@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.5.3
+
+### Patch Changes
+
+- fcdff80: Link to the complete API reference before the registry README cutoff and explain the dispatcher migration from @klnap/revalidation.
+
 ## 0.5.2
 
 ### Patch Changes
