@@ -1,6 +1,10 @@
 # @klnap/cache-invalidation
 
-Framework-agnostic, standards-based, multi-target event-driven cache invalidation, with first-class Payload CMS and Next.js integrations.
+Send a CloudEvent when content changes and use it to invalidate caches in one or more applications. Use the Payload CMS and Next.js integrations or bring your own producers and consumers.
+
+**Maintenance status:** Feature development is complete.
+
+[Quick start](#quick-start) · [Complete API reference on GitHub](https://github.com/klnap/cache-invalidation/blob/main/README.md#public-api-reference) · [Security and reliability](https://github.com/klnap/cache-invalidation/blob/main/README.md#security-and-reliability)
 
 > **Pre-1.0:** The public API may change before version 1.0. Pin an exact package version and review the [changelog](CHANGELOG.md) before upgrading. When upgrading producer and consumer applications independently, verify their event and transport compatibility. Coming from 0.4? See [Upgrading from 0.4](#upgrading-from-04).
 
@@ -50,7 +54,7 @@ Or with npm:
 npm install --save-exact @klnap/cache-invalidation
 ```
 
-`@klnap/revalidation` is the former name of this package. It is deprecated on npm; install `@klnap/cache-invalidation` instead.
+`@klnap/revalidation` is deprecated. Install `@klnap/cache-invalidation` and update your imports. If you used `/dispatchers` or `/dispatchers/http`, switch to `/webhooks` and replace `http()` with `createWebhookDispatcher()`. Review the [breaking changes in 0.5.0](https://github.com/klnap/cache-invalidation/blob/main/CHANGELOG.md#050) before deploying either side.
 
 ### Compatibility
 
